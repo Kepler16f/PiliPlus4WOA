@@ -388,4 +388,165 @@ void main() {
     await messenger.handlePlatformMessage('piliplus/windows_smtc', seekCall, (_) {});
     expect(fakeCallbacks.seekPosition, const Duration(seconds: 45));
   });
+
+  test('stale idle state before new playback does not clear new video SMTC session', () async {
+    // New video starts before the previous video's queued `idle` state drains.
+    await service.setMediaItem(
+      const SetMediaItemRequest(
+        mediaItem: MediaItemMessage(id: 'video-2', title: 'Video 2'),
+      ),
+    );
+    await service.setState(
+      SetStateRequest(
+        state: PlaybackStateMessage(
+          playing: false,
+          processingState: AudioProcessingStateMessage.idle,
+          updatePosition: Duration.zero,
+          speed: 1.0,
+          controls: const [],
+          systemActions: const {},
+        ),
+      ),
+    );
+    methodCalls.clear();
+
+    await service.stopService(const StopServiceRequest());
+    expect(methodCalls, isEmpty);
+
+    // Once the new video itself transitions ready -> idle, stopService clears.
+    await service.setState(
+      SetStateRequest(
+        state: PlaybackStateMessage(
+          playing: true,
+          processingState: AudioProcessingStateMessage.ready,
+          updatePosition: Duration.zero,
+          speed: 1.0,
+          controls: const [],
+          systemActions: const {},
+        ),
+      ),
+    );
+    await service.setState(
+      SetStateRequest(
+        state: PlaybackStateMessage(
+          playing: false,
+          processingState: AudioProcessingStateMessage.idle,
+          updatePosition: Duration.zero,
+          speed: 1.0,
+          controls: const [],
+          systemActions: const {},
+        ),
+      ),
+    );
+    methodCalls.clear();
+
+    await service.stopService(const StopServiceRequest());
+    expect(methodCalls, hasLength(1));
+    expect(methodCalls.first.method, 'clear');
+  });
+
+  test('switching to media without cover sends clearThumbnail and resets thumb state', () async {
+    service = WindowsSmtcAudioService(
+      httpFallbackDelay: Duration.zero,
+      thumbnailLoader: (artCacheFile, artUri) async => jpegBytes,
+      thumbnailNormalizer: (raw) async => raw,
+    );
+
+    await service.setMediaItem(
+      SetMediaItemRequest(
+        mediaItem: MediaItemMessage(
+          id: 'part-1',
+          title: 'Part 1',
+          artUri: Uri.parse('https://example.com/p1.jpg'),
+        ),
+      ),
+    );
+    await service.pendingThumbnailFuture;
+    methodCalls.clear();
+
+    await service.setMediaItem(
+      const SetMediaItemRequest(
+        mediaItem: MediaItemMessage(
+          id: 'part-2',
+          title: 'Part 2 (No Cover)',
+        ),
+      ),
+    );
+    expect(methodCalls, hasLength(1));
+    expect(methodCalls.first.arguments['clearThumbnail'], isTrue);
+    expect(methodCalls.first.arguments['thumbnailBytes'], isNull);
+
+    methodCalls.clear();
+    await service.setMediaItem(
+      SetMediaItemRequest(
+        mediaItem: MediaItemMessage(
+          id: 'part-1',
+          title: 'Part 1',
+          artUri: Uri.parse('https://example.com/p1.jpg'),
+        ),
+      ),
+    );
+    expect(methodCalls, hasLength(1));
+    expect(methodCalls.first.arguments['thumbnailBytes'], equals(jpegBytes));
+  });
+
+  test('superseded setMediaItem does not clobber newer item thumbnail load', () async {
+    final firstInvokeGate = Completer<void>();
+    int firstCallSeen = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('piliplus/windows_smtc'),
+      (call) async {
+        methodCalls.add(call);
+        if (call.method == 'setMediaItem' &&
+            call.arguments['mediaId'] == 'vid-old' &&
+            firstCallSeen == 0) {
+          firstCallSeen++;
+          await firstInvokeGate.future;
+        }
+        return null;
+      },
+    );
+
+    service = WindowsSmtcAudioService(
+      httpFallbackDelay: Duration.zero,
+      thumbnailLoader: (artCacheFile, artUri) async => jpegBytes,
+      thumbnailNormalizer: (raw) async => raw,
+    );
+
+    final oldFuture = service.setMediaItem(
+      SetMediaItemRequest(
+        mediaItem: MediaItemMessage(
+          id: 'vid-old',
+          title: 'Old Video',
+          artUri: Uri.parse('https://example.com/old.jpg'),
+        ),
+      ),
+    );
+    await service.setMediaItem(
+      SetMediaItemRequest(
+        mediaItem: MediaItemMessage(
+          id: 'vid-new',
+          title: 'New Video',
+          artUri: Uri.parse('https://example.com/new.jpg'),
+        ),
+      ),
+    );
+    firstInvokeGate.complete();
+    await oldFuture;
+    await service.pendingThumbnailFuture;
+
+    final thumbSentForOld = methodCalls.where(
+      (c) =>
+          c.arguments['mediaId'] == 'vid-old' &&
+          c.arguments['thumbnailBytes'] != null,
+    );
+    final thumbSentForNew = methodCalls.where(
+      (c) =>
+          c.arguments['mediaId'] == 'vid-new' &&
+          c.arguments['thumbnailBytes'] != null,
+    );
+    expect(thumbSentForOld, isEmpty);
+    expect(thumbSentForNew, hasLength(1));
+  });
 }

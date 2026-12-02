@@ -2,6 +2,7 @@
 
 #include <roapi.h>
 
+#include <cstdio>
 #include <fstream>
 #include <utility>
 
@@ -10,6 +11,15 @@ namespace piliplus {
 namespace {
 
 using Microsoft::WRL::Wrappers::HStringReference;
+
+void LogHResultFailure(const char* stage, HRESULT hr) {
+  if (FAILED(hr)) {
+    char buf[160];
+    snprintf(buf, sizeof(buf), "PiliPlus SMTC %s failed: hr=0x%08X\n",
+             stage, static_cast<unsigned int>(hr));
+    OutputDebugStringA(buf);
+  }
+}
 
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) {
@@ -303,6 +313,9 @@ void SmtcController::UpdateMediaItem(const flutter::EncodableMap& args) {
   std::string title = GetStringValue(args, "title");
   std::string artist = GetStringValue(args, "artist");
   std::string album = GetStringValue(args, "album");
+  int64_t duration_ms = GetInt64Value(args, "durationMs", 0);
+  bool is_live = GetBoolValue(args, "isLive", false);
+  bool clear_thumbnail = GetBoolValue(args, "clearThumbnail", false);
 
   std::vector<uint8_t> thumb_bytes;
   if (!GetByteVector(args, "thumbnailBytes", &thumb_bytes)) {
@@ -323,15 +336,27 @@ void SmtcController::UpdateMediaItem(const flutter::EncodableMap& args) {
     }
     thumbnail_ref_.Reset();
     thumbnail_stream_.Reset();
-    // Clear all stale metadata and thumbnail from the previous video before
-    // populating the new item so Windows 11 Quick Settings never retains old
-    // fields or cover artwork.
+    // Explicitly drop the thumbnail and clear all stale metadata from the
+    // previous video before populating the new item.
+    display_updater_->put_Thumbnail(nullptr);
     display_updater_->ClearAll();
+    last_position_ms_ = 0;
+  } else if (clear_thumbnail && thumb_bytes.empty()) {
+    thumb_state_->latest_generation.fetch_add(1);
+    {
+      std::lock_guard<std::mutex> lock(thumb_state_->mutex);
+      thumb_state_->ready_stream.Reset();
+    }
+    thumbnail_ref_.Reset();
+    thumbnail_stream_.Reset();
+    display_updater_->put_Thumbnail(nullptr);
   }
 
   // Use Music display properties (like Chromium SMTC) so Windows 11 Quick
   // Settings reliably displays title, creator/artist, and cover artwork.
-  display_updater_->put_Type(ABI::Windows::Media::MediaPlaybackType_Music);
+  LogHResultFailure(
+      "put_Type",
+      display_updater_->put_Type(ABI::Windows::Media::MediaPlaybackType_Music));
 
   Microsoft::WRL::ComPtr<ABI::Windows::Media::IMusicDisplayProperties>
       music_props;
@@ -339,30 +364,47 @@ void SmtcController::UpdateMediaItem(const flutter::EncodableMap& args) {
       music_props) {
     std::wstring title_w = Utf8ToWide(title);
     std::wstring artist_w = Utf8ToWide(artist);
-    music_props->put_Title(HStringReference(title_w.c_str()).Get());
-    music_props->put_Artist(HStringReference(artist_w.c_str()).Get());
+    LogHResultFailure(
+        "put_Title",
+        music_props->put_Title(HStringReference(title_w.c_str()).Get()));
+    LogHResultFailure(
+        "put_Artist",
+        music_props->put_Artist(HStringReference(artist_w.c_str()).Get()));
 
     Microsoft::WRL::ComPtr<ABI::Windows::Media::IMusicDisplayProperties2>
         music_props2;
     if (SUCCEEDED(music_props.As(&music_props2)) && music_props2) {
       std::wstring album_w = Utf8ToWide(album);
-      music_props2->put_AlbumTitle(HStringReference(album_w.c_str()).Get());
+      LogHResultFailure(
+          "put_AlbumTitle",
+          music_props2->put_AlbumTitle(HStringReference(album_w.c_str()).Get()));
     }
   }
 
   if (smtc_) {
     smtc_->put_IsEnabled(TRUE);
   }
-  display_updater_->Update();
+  LogHResultFailure("UpdateMediaItem::Update", display_updater_->Update());
+
+  // Sync timeline duration immediately on media switches so Windows SMTC never
+  // keeps showing the previous video's duration until the next state event.
+  const bool next_can_seek = !is_live;
+  if (media_changed || duration_ms != last_duration_ms_ ||
+      next_can_seek != last_can_seek_) {
+    last_duration_ms_ = duration_ms;
+    last_can_seek_ = next_can_seek;
+    ApplyTimelineProperties(last_position_ms_, last_duration_ms_,
+                            last_can_seek_);
+  }
 
   if (!thumb_bytes.empty()) {
     StartThumbnailWrite(thumb_bytes);
   }
 }
 
-void SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
+bool SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
   if (!thumb_state_ || thumb_state_->disposed.load() || bytes.empty()) {
-    return;
+    return false;
   }
 
   const uint64_t gen = thumb_state_->latest_generation.fetch_add(1) + 1;
@@ -374,21 +416,24 @@ void SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
           .Get(),
       &stream_insp);
   if (FAILED(hr) || !stream_insp) {
-    return;
+    LogHResultFailure("InMemoryRandomAccessStream", hr);
+    return false;
   }
 
   Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IRandomAccessStream>
       mem_stream;
   hr = stream_insp.As(&mem_stream);
   if (FAILED(hr) || !mem_stream) {
-    return;
+    LogHResultFailure("mem_stream.As", hr);
+    return false;
   }
 
   Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IOutputStream>
       output_stream;
   hr = mem_stream.As(&output_stream);
   if (FAILED(hr) || !output_stream) {
-    return;
+    LogHResultFailure("output_stream.As", hr);
+    return false;
   }
 
   Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IDataWriterFactory>
@@ -397,26 +442,30 @@ void SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
       HStringReference(RuntimeClass_Windows_Storage_Streams_DataWriter).Get(),
       IID_PPV_ARGS(&writer_factory));
   if (FAILED(hr) || !writer_factory) {
-    return;
+    LogHResultFailure("DataWriterFactory", hr);
+    return false;
   }
 
   Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IDataWriter> writer;
   hr = writer_factory->CreateDataWriter(output_stream.Get(), &writer);
   if (FAILED(hr) || !writer) {
-    return;
+    LogHResultFailure("CreateDataWriter", hr);
+    return false;
   }
 
   hr = writer->WriteBytes(static_cast<UINT32>(bytes.size()),
                           const_cast<BYTE*>(bytes.data()));
   if (FAILED(hr)) {
-    return;
+    LogHResultFailure("WriteBytes", hr);
+    return false;
   }
 
   Microsoft::WRL::ComPtr<ABI::Windows::Foundation::IAsyncOperation<UINT32>>
       store_op;
   hr = writer->StoreAsync(&store_op);
   if (FAILED(hr) || !store_op) {
-    return;
+    LogHResultFailure("StoreAsync", hr);
+    return false;
   }
 
   std::shared_ptr<ThumbnailAsyncState> shared = thumb_state_;
@@ -444,6 +493,7 @@ void SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
         writer->DetachStream(&unused_out);
 
         if (FAILED(res_hr) || bytes_written == 0) {
+          LogHResultFailure("StoreAsync::GetResults", res_hr);
           return S_OK;
         }
 
@@ -468,7 +518,9 @@ void SmtcController::StartThumbnailWrite(const std::vector<uint8_t>& bytes) {
         return S_OK;
       });
 
-  store_op->put_Completed(handler.Get());
+  hr = store_op->put_Completed(handler.Get());
+  LogHResultFailure("StoreAsync::put_Completed", hr);
+  return SUCCEEDED(hr);
 }
 
 void SmtcController::ApplyReadyThumbnail() {
@@ -501,6 +553,7 @@ void SmtcController::ApplyReadyThumbnail() {
           .Get(),
       IID_PPV_ARGS(&statics));
   if (FAILED(hr) || !statics) {
+    LogHResultFailure("RandomAccessStreamReferenceStatics", hr);
     return;
   }
 
@@ -509,6 +562,7 @@ void SmtcController::ApplyReadyThumbnail() {
       stream_ref;
   hr = statics->CreateFromStream(stream.Get(), &stream_ref);
   if (FAILED(hr) || !stream_ref) {
+    LogHResultFailure("CreateFromStream", hr);
     return;
   }
 
@@ -516,8 +570,48 @@ void SmtcController::ApplyReadyThumbnail() {
   // ShellExperienceHost can read the agile in-memory stream cross-process.
   thumbnail_stream_ = stream;
   thumbnail_ref_ = stream_ref;
-  display_updater_->put_Thumbnail(thumbnail_ref_.Get());
-  display_updater_->Update();
+  LogHResultFailure("put_Thumbnail",
+                    display_updater_->put_Thumbnail(thumbnail_ref_.Get()));
+  LogHResultFailure("ApplyReadyThumbnail::Update", display_updater_->Update());
+}
+
+void SmtcController::ApplyTimelineProperties(int64_t position_ms,
+                                             int64_t duration_ms,
+                                             bool can_seek) {
+  if (!smtc2_) {
+    return;
+  }
+  Microsoft::WRL::ComPtr<IInspectable> timeline_insp;
+  HRESULT hr = RoActivateInstance(
+      HStringReference(
+          RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties)
+          .Get(),
+      &timeline_insp);
+  Microsoft::WRL::ComPtr<
+      ABI::Windows::Media::ISystemMediaTransportControlsTimelineProperties>
+      timeline_props;
+  if (SUCCEEDED(hr) && timeline_insp &&
+      SUCCEEDED(timeline_insp.As(&timeline_props)) && timeline_props) {
+    if (duration_ms > 0 && can_seek) {
+      const int64_t clamped_pos =
+          position_ms < 0 ? 0
+                          : (position_ms > duration_ms ? duration_ms
+                                                       : position_ms);
+      timeline_props->put_StartTime({0});
+      timeline_props->put_MinSeekTime({0});
+      timeline_props->put_EndTime({duration_ms * 10000});
+      timeline_props->put_MaxSeekTime({duration_ms * 10000});
+      timeline_props->put_Position({clamped_pos * 10000});
+    } else {
+      timeline_props->put_StartTime({0});
+      timeline_props->put_MinSeekTime({0});
+      timeline_props->put_EndTime({0});
+      timeline_props->put_MaxSeekTime({0});
+      timeline_props->put_Position({0});
+    }
+    LogHResultFailure("UpdateTimelineProperties",
+                      smtc2_->UpdateTimelineProperties(timeline_props.Get()));
+  }
 }
 
 void SmtcController::UpdateState(const flutter::EncodableMap& args) {
@@ -562,39 +656,10 @@ void SmtcController::UpdateState(const flutter::EncodableMap& args) {
   }
   smtc_->put_PlaybackStatus(status);
 
-  // Update timeline properties (clear stale timeline when switching to live)
-  if (smtc2_) {
-    Microsoft::WRL::ComPtr<IInspectable> timeline_insp;
-    HRESULT hr = RoActivateInstance(
-        HStringReference(
-            RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties)
-            .Get(),
-        &timeline_insp);
-    Microsoft::WRL::ComPtr<
-        ABI::Windows::Media::ISystemMediaTransportControlsTimelineProperties>
-        timeline_props;
-    if (SUCCEEDED(hr) && timeline_insp &&
-        SUCCEEDED(timeline_insp.As(&timeline_props)) && timeline_props) {
-      if (duration_ms > 0 && can_seek) {
-        const int64_t clamped_pos =
-            position_ms < 0 ? 0
-                            : (position_ms > duration_ms ? duration_ms
-                                                         : position_ms);
-        timeline_props->put_StartTime({0});
-        timeline_props->put_MinSeekTime({0});
-        timeline_props->put_EndTime({duration_ms * 10000});
-        timeline_props->put_MaxSeekTime({duration_ms * 10000});
-        timeline_props->put_Position({clamped_pos * 10000});
-      } else {
-        timeline_props->put_StartTime({0});
-        timeline_props->put_MinSeekTime({0});
-        timeline_props->put_EndTime({0});
-        timeline_props->put_MaxSeekTime({0});
-        timeline_props->put_Position({0});
-      }
-      smtc2_->UpdateTimelineProperties(timeline_props.Get());
-    }
-  }
+  last_position_ms_ = position_ms;
+  last_duration_ms_ = duration_ms;
+  last_can_seek_ = can_seek;
+  ApplyTimelineProperties(position_ms, duration_ms, can_seek);
 }
 
 void SmtcController::Clear() {
@@ -606,6 +671,9 @@ void SmtcController::Clear() {
   thumbnail_ref_.Reset();
   thumbnail_stream_.Reset();
   current_media_id_.clear();
+  last_duration_ms_ = 0;
+  last_position_ms_ = 0;
+  last_can_seek_ = true;
 
   if (display_updater_) {
     display_updater_->ClearAll();

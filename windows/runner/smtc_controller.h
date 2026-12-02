@@ -70,9 +70,12 @@ class SmtcController {
 
   void UpdateMediaItem(const flutter::EncodableMap& args);
   void UpdateState(const flutter::EncodableMap& args);
+  void ApplyTimelineProperties(int64_t position_ms,
+                               int64_t duration_ms,
+                               bool can_seek);
   void Clear();
 
-  void StartThumbnailWrite(const std::vector<uint8_t>& bytes);
+  bool StartThumbnailWrite(const std::vector<uint8_t>& bytes);
   void ApplyReadyThumbnail();
 
   void EnqueueEvent(SmtcActionType action, int64_t position_ms = 0);
@@ -90,6 +93,9 @@ class SmtcController {
       display_updater_;
 
   std::string current_media_id_;
+  int64_t last_duration_ms_ = 0;
+  int64_t last_position_ms_ = 0;
+  bool last_can_seek_ = true;
   std::shared_ptr<ThumbnailAsyncState> thumb_state_;
   Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IRandomAccessStream>
       thumbnail_stream_;

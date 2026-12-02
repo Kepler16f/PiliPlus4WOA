@@ -37,7 +37,9 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
   String? _currentMediaId;
   MediaItemMessage? _currentMediaItem;
   int _artworkRequestToken = 0;
+  int _mediaRequestRevision = 0;
   bool _sessionActive = false;
+  bool _sawNonIdleSinceMediaItem = false;
   String? _lastSentThumbMediaId;
   String? _lastSentThumbCacheKey;
   String? _inFlightThumbKey;
@@ -225,6 +227,7 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
   Map<String, dynamic> _buildMediaPayload(
     MediaItemMessage item, {
     Uint8List? thumbnailBytes,
+    bool clearThumbnail = false,
   }) {
     return <String, dynamic>{
       'mediaId': item.id,
@@ -233,33 +236,51 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
       'album': item.album ?? '',
       'durationMs': _durationMs,
       'isLive': item.isLive ?? false,
+      if (clearThumbnail) 'clearThumbnail': true,
       if (thumbnailBytes != null && thumbnailBytes.isNotEmpty)
         'thumbnailBytes': thumbnailBytes,
     };
   }
 
-  @override
-  Future<void> setMediaItem(SetMediaItemRequest request) async {
-    final item = request.mediaItem;
-    final mediaChanged = _currentMediaId != item.id;
-    _durationMs = item.duration?.inMilliseconds ?? 0;
-    _currentMediaId = item.id;
-    _currentMediaItem = item;
-    _sessionActive = true;
-
+  static String? _resolveArtCacheFile(MediaItemMessage item) {
     String? artCacheFile = item.extras?['artCacheFile'] as String?;
     if (artCacheFile == null && item.artUri?.isScheme('file') == true) {
       try {
         artCacheFile = item.artUri!.toFilePath();
       } catch (_) {}
     }
+    return artCacheFile;
+  }
 
-    final cacheKey = (item.artUri?.toString().isNotEmpty ?? false)
+  static String? _resolveThumbCacheKey(
+    MediaItemMessage item,
+    String? artCacheFile,
+  ) {
+    return (item.artUri?.toString().isNotEmpty ?? false)
         ? item.artUri!.toString()
         : artCacheFile;
+  }
+
+  @override
+  Future<void> setMediaItem(SetMediaItemRequest request) async {
+    final item = request.mediaItem;
+    final mediaChanged = _currentMediaId != item.id;
+    final rev = ++_mediaRequestRevision;
+    _durationMs = item.duration?.inMilliseconds ?? 0;
+    _currentMediaId = item.id;
+    _currentMediaItem = item;
+    if (mediaChanged || !_sessionActive) {
+      _sessionActive = true;
+      _sawNonIdleSinceMediaItem = false;
+    }
+
+    final artCacheFile = _resolveArtCacheFile(item);
+    final cacheKey = _resolveThumbCacheKey(item, artCacheFile);
     final hasCacheKey = cacheKey != null && cacheKey.isNotEmpty;
 
-    if (mediaChanged || (hasCacheKey && cacheKey != _lastSentThumbCacheKey)) {
+    if (mediaChanged ||
+        !hasCacheKey ||
+        cacheKey != _lastSentThumbCacheKey) {
       _lastSentThumbMediaId = null;
       _lastSentThumbCacheKey = null;
     }
@@ -276,8 +297,15 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     try {
       await _channel.invokeMethod(
         'setMediaItem',
-        _buildMediaPayload(item, thumbnailBytes: immediateThumbBytes),
+        _buildMediaPayload(
+          item,
+          thumbnailBytes: immediateThumbBytes,
+          clearThumbnail: !hasCacheKey,
+        ),
       );
+      if (_mediaRequestRevision != rev || _currentMediaId != item.id) {
+        return;
+      }
       if (immediateThumbBytes != null) {
         _lastSentThumbMediaId = item.id;
         _lastSentThumbCacheKey = cacheKey;
@@ -290,7 +318,7 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     }
 
     if (alreadySentThumb || cachedBytes != null || !hasCacheKey) {
-      if (mediaChanged) {
+      if (mediaChanged || !hasCacheKey) {
         _artworkRequestToken++;
         _inFlightThumbKey = null;
       }
@@ -361,7 +389,16 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
       _cacheThumbnail(cacheKey, normalized);
 
       final latestItem = _currentMediaItem;
-      if (latestItem == null || latestItem.id != mediaId) {
+      if (token != _artworkRequestToken ||
+          latestItem == null ||
+          latestItem.id != mediaId) {
+        return;
+      }
+      final latestCacheKey = _resolveThumbCacheKey(
+        latestItem,
+        _resolveArtCacheFile(latestItem),
+      );
+      if (latestCacheKey != cacheKey) {
         return;
       }
 
@@ -369,7 +406,7 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
         'setMediaItem',
         _buildMediaPayload(latestItem, thumbnailBytes: normalized),
       );
-      if (_currentMediaId == mediaId) {
+      if (token == _artworkRequestToken && _currentMediaId == mediaId) {
         _lastSentThumbMediaId = mediaId;
         _lastSentThumbCacheKey = cacheKey;
       }
@@ -388,9 +425,15 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
   Future<void> setState(SetStateRequest request) async {
     final state = request.state;
     if (state.processingState == AudioProcessingStateMessage.idle) {
-      _sessionActive = false;
+      // Only let `idle` deactivate the session if this item already reached a
+      // non-idle state; otherwise an async `idle` from the previous `clear()`
+      // would tear down a newly started video's SMTC metadata.
+      if (_sawNonIdleSinceMediaItem) {
+        _sessionActive = false;
+      }
     } else {
       _sessionActive = true;
+      _sawNonIdleSinceMediaItem = true;
     }
     final canPlay =
         state.controls.any((c) => c.action == MediaActionMessage.play);
@@ -442,12 +485,14 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
       return;
     }
     _sessionActive = false;
+    _sawNonIdleSinceMediaItem = false;
     _durationMs = 0;
     _currentMediaId = null;
     _currentMediaItem = null;
     _lastSentThumbMediaId = null;
     _lastSentThumbCacheKey = null;
     _inFlightThumbKey = null;
+    _mediaRequestRevision++;
     _artworkRequestToken++;
     try {
       await _channel.invokeMethod('clear');

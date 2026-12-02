@@ -48,6 +48,15 @@ bool FlutterWindow::OnCreate() {
         } else if (call.method_name() == "endResizeBatch") {
           SetDeferChildResize(false);
           result->Success();
+        } else if (call.method_name() == "setPlaybackKeepAlive") {
+          bool enabled = false;
+          if (call.arguments() &&
+              std::holds_alternative<bool>(*call.arguments())) {
+            enabled = std::get<bool>(*call.arguments());
+          }
+          playback_keepalive_ = enabled;
+          UpdatePlaybackKeepAliveTimer();
+          result->Success();
         } else {
           result->NotImplemented();
         }
@@ -69,7 +78,27 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::UpdatePlaybackKeepAliveTimer() {
+  const HWND hwnd = GetHandle();
+  const bool should_run = playback_keepalive_ && flutter_controller_ &&
+                          hwnd && ::IsWindowVisible(hwnd) &&
+                          !::IsIconic(hwnd);
+  if (should_run && !keepalive_timer_active_) {
+    if (::SetTimer(hwnd, kPlaybackKeepAliveTimerId,
+                   kPlaybackKeepAliveIntervalMs, nullptr) != 0) {
+      keepalive_timer_active_ = true;
+    }
+  } else if (!should_run && keepalive_timer_active_) {
+    if (hwnd) {
+      ::KillTimer(hwnd, kPlaybackKeepAliveTimerId);
+    }
+    keepalive_timer_active_ = false;
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  playback_keepalive_ = false;
+  UpdatePlaybackKeepAliveTimer();
   if (window_sync_channel_) {
     window_sync_channel_->SetMethodCallHandler(nullptr);
     window_sync_channel_ = nullptr;
@@ -102,10 +131,31 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       smtc_controller_.ProcessQueuedEvents();
       return 0;
 
+    case WM_TIMER:
+      if (wparam == kPlaybackKeepAliveTimerId) {
+        if (!playback_keepalive_ || !flutter_controller_ ||
+            !::IsWindowVisible(hwnd) || ::IsIconic(hwnd)) {
+          UpdatePlaybackKeepAliveTimer();
+          return 0;
+        }
+        // Unfocused PiP / desktop playback under Flutter Windows can stall
+        // scheduling external texture callbacks until a Win32 event wakes it.
+        if (!IsDeferringChildResize()) {
+          flutter_controller_->ForceRedraw();
+        }
+        return 0;
+      }
+      break;
+
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
   }
 
-  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  const LRESULT result =
+      Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  if (message == WM_SIZE || message == WM_SHOWWINDOW) {
+    UpdatePlaybackKeepAliveTimer();
+  }
+  return result;
 }

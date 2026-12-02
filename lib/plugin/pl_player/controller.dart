@@ -1663,6 +1663,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           _stopWakeLockTimer();
           playerStatus.value = .playing;
           _updatePlaybackState();
+          WindowController.instance.setPlaybackKeepAlive(true);
           WakelockPlus.enable();
           _reportDecodeState(player);
           // ARM64 修改版：播放成功恢复，重置重连冷却/计数，允许下次断流重新计时。
@@ -1681,6 +1682,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           _disableAutoEnterPip();
           playerStatus.value = .paused;
           _updatePlaybackState();
+          WindowController.instance.setPlaybackKeepAlive(false);
         }
 
         for (final element in _statusListeners) {
@@ -1699,6 +1701,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           playerStatus.value = .completed;
           _stopWakeLockTimer();
           _updatePlaybackState();
+          WindowController.instance.setPlaybackKeepAlive(false);
 
           for (final element in _statusListeners) {
             element(.completed);
@@ -2480,6 +2483,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     if (playerStatus.isPlaying) {
       WakelockPlus.disable();
     }
+    WindowController.instance.setPlaybackKeepAlive(false);
     if (kDebugMode) {
       debugPrint('dispose player');
     }

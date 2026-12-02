@@ -48,6 +48,19 @@ class WindowController {
   static const _syncChannel = MethodChannel('piliplus/window_sync');
   bool _isTransitioning = false;
   bool get isTransitioning => _isTransitioning;
+  bool _playbackKeepAlive = false;
+
+  Future<void> setPlaybackKeepAlive(bool playing) async {
+    if (!Platform.isWindows) return;
+    final window = _window;
+    final effective =
+        playing && (window == null || (!window.isMinimized && window.isVisible));
+    if (_playbackKeepAlive == effective) return;
+    _playbackKeepAlive = effective;
+    try {
+      await _syncChannel.invokeMethod('setPlaybackKeepAlive', effective);
+    } catch (_) {}
+  }
 
   Future<void> beginTransition() async {
     _isTransitioning = true;
@@ -104,6 +117,7 @@ class WindowController {
       case WindowBlurredEvent():
         break;
       case WindowMinimizedEvent():
+        setPlaybackKeepAlive(false);
         _pauseIfNeeded();
         _scheduleBackgroundTrim();
         break;
@@ -116,6 +130,9 @@ class WindowController {
           windowMaximizedPref = _isMaximized = false;
         }
         _playIfNeeded();
+        setPlaybackKeepAlive(
+          PlPlayerController.instance?.playerStatus.isPlaying ?? false,
+        );
         break;
       case WindowMovedEvent():
         _moveTimer?.cancel();
@@ -234,6 +251,7 @@ class WindowController {
 
   Future<void> onClose() async {
     _bgTrimTimer?.cancel();
+    setPlaybackKeepAlive(false);
     MemoryPressureMonitor.instance.dispose();
     await GStorage.compact();
     await GStorage.close();
@@ -249,6 +267,7 @@ class WindowController {
   }
 
   void _hide() {
+    setPlaybackKeepAlive(false);
     _pauseIfNeeded();
     // https://github.com/leanflutter/window_manager/issues/571
     _setOpacityOnWindows(0.0);
@@ -274,6 +293,9 @@ class WindowController {
       ..focus()
       ..show();
     _playIfNeeded();
+    setPlaybackKeepAlive(
+      PlPlayerController.instance?.playerStatus.isPlaying ?? false,
+    );
   }
 
   /// 托盘图标点击：窗口可见则隐藏，不可见则显示。
@@ -288,6 +310,7 @@ class WindowController {
   }
 
   void dispose() {
+    setPlaybackKeepAlive(false);
     _moveTimer?.cancel();
     _resizeTimer?.cancel();
     _bgTrimTimer?.cancel();

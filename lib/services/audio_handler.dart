@@ -277,6 +277,16 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       ? null
       : Uri.parse(ImageUtils.safeThumbnailUrl(cover));
 
+  static String? _firstNonEmpty(List<String?> values) {
+    for (final v in values) {
+      final trimmed = v?.trim();
+      if (trimmed != null && trimmed.isNotEmpty) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
+
   void _pushMediaItem(String herotag, MediaItem item) {
     _heroTagStack
       ..remove(herotag)
@@ -300,16 +310,35 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   }) {
     if (!enableBackgroundPlay) return;
     final cleanTitle = title?.trim() ?? '';
+    final cleanAlbum = album?.trim();
     final cleanCover = cover?.trim() ?? '';
-    if (cleanTitle.isEmpty && cleanCover.isEmpty) return;
+    if (cleanTitle.isEmpty && cleanCover.isEmpty) {
+      // Promote the active heroTag and replace any previous video's stale SMTC
+      // metadata/artwork immediately while async detail endpoints are loading.
+      _heroTagStack
+        ..remove(herotag)
+        ..add(herotag);
+      _itemsByHeroTag.remove(herotag);
+      setMediaItem(
+        MediaItem(
+          id: '$cid$herotag',
+          title: Constants.appName,
+          artist: artist,
+          album: cleanAlbum,
+          duration: duration,
+        ),
+      );
+      refreshPlaybackState();
+      return;
+    }
 
     _pushMediaItem(
       herotag,
       MediaItem(
         id: '$cid$herotag',
-        title: cleanTitle,
+        title: _firstNonEmpty([cleanTitle, cleanAlbum]) ?? Constants.appName,
         artist: artist,
-        album: album,
+        album: cleanAlbum,
         duration: duration,
         artUri: _coverUri(cleanCover),
       ),
@@ -322,6 +351,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     String herotag, {
     String? artist,
     String? cover,
+    String? album,
   }) {
     if (!enableBackgroundPlay) return;
     // if (kDebugMode) {
@@ -338,30 +368,35 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           final current = pages.firstWhereOrNull((e) => e.cid == cid);
           mediaItem = MediaItem(
             id: id,
-            title: current?.part ?? '',
-            album: data.title,
-            artist: data.owner?.name,
+            title: _firstNonEmpty([current?.part, data.title]) ?? '',
+            album: _firstNonEmpty([album, data.title]),
+            artist: _firstNonEmpty([artist, data.owner?.name]),
             duration: Duration(seconds: current?.duration ?? 0),
-            artUri: _coverUri(data.pic),
+            artUri: _coverUri(
+              _firstNonEmpty([current?.firstFrame, cover, data.pic]),
+            ),
           );
         } else {
           mediaItem = MediaItem(
             id: id,
-            title: data.title ?? '',
-            artist: data.owner?.name,
+            title: _firstNonEmpty([data.title]) ?? '',
+            album: _firstNonEmpty([album]),
+            artist: _firstNonEmpty([artist, data.owner?.name]),
             duration: Duration(seconds: data.duration ?? 0),
-            artUri: _coverUri(data.pic),
+            artUri: _coverUri(_firstNonEmpty([cover, data.pic])),
           );
         }
       case EpisodeItem():
         mediaItem = MediaItem(
           id: id,
-          title: data.showTitle ?? data.longTitle ?? data.title ?? '',
-          artist: artist,
+          title:
+              _firstNonEmpty([data.showTitle, data.longTitle, data.title]) ?? '',
+          artist: _firstNonEmpty([artist]),
+          album: _firstNonEmpty([album]),
           duration: data.from == 'pugv'
               ? Duration(seconds: data.duration ?? 0)
               : Duration(milliseconds: data.duration ?? 0),
-          artUri: _coverUri(data.cover),
+          artUri: _coverUri(_firstNonEmpty([data.cover, cover])),
         );
       case RoomInfoH5Data():
         mediaItem = MediaItem(
@@ -374,10 +409,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       case Part():
         mediaItem = MediaItem(
           id: id,
-          title: data.part ?? '',
-          artist: artist,
+          title: _firstNonEmpty([data.part, album]) ?? '',
+          artist: _firstNonEmpty([artist]),
+          album: _firstNonEmpty([album]),
           duration: Duration(seconds: data.duration ?? 0),
-          artUri: _coverUri(cover),
+          artUri: _coverUri(_firstNonEmpty([data.firstFrame, cover])),
         );
       case DetailItem(:final arc):
         mediaItem = MediaItem(

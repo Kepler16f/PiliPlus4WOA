@@ -630,19 +630,50 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         updateIndex();
         if (episode is Part) {
           final videoDetail = this.videoDetail.value;
+          final partCover = (episode.firstFrame?.isNotEmpty == true)
+              ? episode.firstFrame
+              : videoDetail.pic;
           videoPlayerServiceHandler?.onVideoDetailChange(
             episode,
             cid,
             heroTag,
             artist: videoDetail.owner?.name,
-            cover: videoDetail.pic,
+            cover: partCover,
+            album: videoDetail.title,
           );
         } else {
-          videoPlayerServiceHandler?.onVideoDetailChange(
-            videoDetail.value,
-            cid,
-            heroTag,
-          );
+          final currentDetail = videoDetail.value;
+          final hasMatchedPart =
+              currentDetail.pages != null &&
+              currentDetail.pages!.length > 1 &&
+              currentDetail.pages!.any((e) => e.cid == cid);
+          if (hasMatchedPart) {
+            videoPlayerServiceHandler?.onVideoDetailChange(
+              currentDetail,
+              cid,
+              heroTag,
+            );
+          } else if ((episode.title?.isNotEmpty ?? false) ||
+              (episode.cover?.isNotEmpty ?? false)) {
+            videoPlayerServiceHandler?.onVideoPreviewChange(
+              cid: cid,
+              herotag: heroTag,
+              title: episode.title,
+              artist: currentDetail.owner?.name,
+              album: currentDetail.title,
+              cover: episode.cover ?? currentDetail.pic,
+              duration:
+                  episode is EpisodeItem && (episode.arc?.duration ?? 0) > 0
+                  ? Duration(seconds: episode.arc!.duration!)
+                  : null,
+            );
+          } else {
+            videoPlayerServiceHandler?.onVideoDetailChange(
+              currentDetail,
+              cid,
+              heroTag,
+            );
+          }
         }
       }
 

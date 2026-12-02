@@ -74,6 +74,8 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
 
+  bool IsDeferringChildResize() const { return defer_child_resize_; }
+
  private:
   friend class WindowClassRegistrar;
 
