@@ -1082,6 +1082,27 @@ if ($useDxgi) { $filesToPatch += @($mailboxPath) }
 foreach ($p in $filesToPatch) {
     $states[$p] = Get-Normalized $p
 }
+if ($useDxgi) {
+    $deliveryPatch = Join-Path $PSScriptRoot 'windows/dxgi_frame_delivery.patch'
+    $mailboxHeader = Join-Path $PSScriptRoot 'windows/frame_mailbox.h'
+    # Apply relative to these sources even in a pub-cache/worktree subfolder.
+    $applyArgs = @('--git-dir=.', '--work-tree=.', '-c', 'core.autocrlf=true', 'apply', '--no-index')
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & git -C $videoDir @applyArgs --reverse --check $deliveryPatch 2>$null
+        $hasDeliveryPatch = ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($hasDeliveryPatch) {
+        # These four earlier edits are superseded by the verified delivery patch.
+        $edits = $edits | Where-Object {
+            $_.file -ne $mailboxPath -and $_.old -notin @(
+                $OldDxgiVideoHeaderPending, $OldDxgiGpuAcquireNullGuard, $OldDxgiRenderResult)
+        }
+    }
+}
 # 锚点也要统一成 LF：本脚本在 Windows 上是 CRLF，here-string 里的换行因此是 CRLF，
 # 而被改文件是 LF。两边都归一到 LF 才谈得上逐字符比较。
 foreach ($e in $edits) {
@@ -1105,8 +1126,38 @@ foreach ($e in $edits) {
         continue
     }
     $state.text = $state.text.Replace($e.oldN, $e.newN)
-    Save-Normalized $e.file $state
     Write-Host "  patched: $($e.label)"
 }
 
+if ($useDxgi -and -not $hasDeliveryPatch) {
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        foreach ($name in @('d3d11_renderer.cc','d3d11_renderer.h','mailbox_swap_chain.cc',
+                            'mailbox_swap_chain.h','render_trace.h','video_output.cc','video_output.h')) {
+            $source = Join-Path $videoDir $name
+            if (!$states.ContainsKey($source)) { $states[$source] = Get-Normalized $source }
+            Save-Normalized (Join-Path $stage $name) $states[$source]
+        }
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & git -C $stage @applyArgs $deliveryPatch
+            $applyExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($applyExit -ne 0) { throw "DXGI frame delivery patch does not match the resolved sources (git apply exit code $applyExit)" }
+        foreach ($file in Get-ChildItem -LiteralPath $stage -File) {
+            $states[(Join-Path $videoDir $file.Name)] = Get-Normalized $file.FullName
+        }
+    } finally {
+        foreach ($file in Get-ChildItem -LiteralPath $stage -File) { Remove-Item -LiteralPath $file.FullName }
+        Remove-Item -LiteralPath $stage
+    }
+}
+foreach ($path in $states.Keys) {
+    if ((Get-Normalized $path).text -cne $states[$path].text) { Save-Normalized $path $states[$path] }
+}
+if ($useDxgi) { Copy-Item -LiteralPath $mailboxHeader -Destination $videoDir -Force }
 Write-Host "media_kit_video patched OK: $videoDir"

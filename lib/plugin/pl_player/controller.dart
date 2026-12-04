@@ -38,8 +38,7 @@ import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart'
     show calcWindowBounds, currentWorkArea;
-import 'package:PiliPlus/utils/desktop/window_bounds.dart'
-    show calcPipBounds;
+import 'package:PiliPlus/utils/desktop/window_bounds.dart' show calcPipBounds;
 import 'package:PiliPlus/utils/desktop/memory_pressure_monitor.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
@@ -1023,6 +1022,10 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     _videoController = await VideoController.create(
       player,
       configuration: VideoControllerConfiguration(
+        // The render worker must service ADVANCED_CONTROL updates even while
+        // mpv's core is busy. Supply dimensions from its videoParams events.
+        width: Platform.isWindows ? 2 : null,
+        height: Platform.isWindows ? 2 : null,
         // GPU presentation is independent of hardware video decoding.
         enableHardwareAcceleration: Platform.isWindows || hwdec != null,
         androidAttachSurfaceAfterVideoParameters: false,
@@ -1347,10 +1350,17 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   Future<void> _applyVideoOutputSize() async {
     final ctr = _videoController;
     if (ctr == null) return;
-    var srcW = _intProp('video-out-params/dw');
-    var srcH = _intProp('video-out-params/dh');
+    final params = _videoPlayerController?.state.videoParams;
+    var srcW = Platform.isWindows
+        ? params?.dw
+        : _intProp('video-out-params/dw');
+    var srcH = Platform.isWindows
+        ? params?.dh
+        : _intProp('video-out-params/dh');
     if (srcW == null || srcH == null || srcW < 1 || srcH < 1) return;
-    final rotate = _intProp('video-out-params/rotate');
+    final rotate = Platform.isWindows
+        ? params?.rotate
+        : _intProp('video-out-params/rotate');
     if (rotate == 90 || rotate == 270) {
       (srcW, srcH) = (srcH, srcW);
     }
@@ -1614,6 +1624,9 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     // mpv 日志转存到 crash log 的条数上限（每个播放器实例）。
     var mpvLogCount = 0;
     _subscriptions = [
+      if (Platform.isWindows)
+        stream.videoParams.listen((_) => unawaited(_applyVideoOutputSize())),
+
       /// mpv logs
       ///
       /// ARM64 修改版（2026-11-07）：把 mpv 的**错误**日志写进 crash log。
@@ -1627,8 +1640,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       /// 只收 error 级、且只收与渲染/解码相关的关键词，避免把断流之类的常规
       /// 报错刷满 crash log。
       stream.log.listen((log) {
-        mpvLogCount++;
-        if (mpvLogCount > 40) return;
+        if (mpvLogCount >= 40) return;
         final text = log.text.toLowerCase();
         final isError = log.level == 'error' || log.level == 'fatal';
         // mpv 在 info 级别报告「Using hardware decoding (d3d11va-copy)」——
@@ -1653,7 +1665,9 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           'hardware decoding',
           'software decoding',
         ];
-        if (!keywords.any(text.contains)) return;
+        final source = '${log.prefix.toLowerCase()} $text';
+        if (!keywords.any(source.contains)) return;
+        mpvLogCount++;
         Utils.reportError('mpv[${log.prefix}] ${log.text}', null);
       }),
 

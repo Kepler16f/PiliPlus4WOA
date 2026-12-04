@@ -52,13 +52,12 @@ class WindowController {
 
   Future<void> setPlaybackKeepAlive(bool playing) async {
     if (!Platform.isWindows) return;
-    final window = _window;
-    final effective =
-        playing && (window == null || (!window.isMinimized && window.isVisible));
-    if (_playbackKeepAlive == effective) return;
-    _playbackKeepAlive = effective;
+    // Win32 owns visibility. ShowWindowAsync can still report the old state
+    // here when a tray restore races a continuing background playback.
+    if (_playbackKeepAlive == playing) return;
+    _playbackKeepAlive = playing;
     try {
-      await _syncChannel.invokeMethod('setPlaybackKeepAlive', effective);
+      await _syncChannel.invokeMethod('setPlaybackKeepAlive', playing);
     } catch (_) {}
   }
 
@@ -117,7 +116,6 @@ class WindowController {
       case WindowBlurredEvent():
         break;
       case WindowMinimizedEvent():
-        setPlaybackKeepAlive(false);
         _pauseIfNeeded();
         _scheduleBackgroundTrim();
         break;
@@ -130,9 +128,6 @@ class WindowController {
           windowMaximizedPref = _isMaximized = false;
         }
         _playIfNeeded();
-        setPlaybackKeepAlive(
-          PlPlayerController.instance?.playerStatus.isPlaying ?? false,
-        );
         break;
       case WindowMovedEvent():
         _moveTimer?.cancel();
@@ -267,7 +262,6 @@ class WindowController {
   }
 
   void _hide() {
-    setPlaybackKeepAlive(false);
     _pauseIfNeeded();
     // https://github.com/leanflutter/window_manager/issues/571
     _setOpacityOnWindows(0.0);
@@ -293,9 +287,6 @@ class WindowController {
       ..focus()
       ..show();
     _playIfNeeded();
-    setPlaybackKeepAlive(
-      PlPlayerController.instance?.playerStatus.isPlaying ?? false,
-    );
   }
 
   /// 托盘图标点击：窗口可见则隐藏，不可见则显示。

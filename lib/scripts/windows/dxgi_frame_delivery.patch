@@ -1,0 +1,702 @@
+diff --git a/d3d11_renderer.cc b/d3d11_renderer.cc
+index fa006832d..c1b019ce5 100644
+--- a/d3d11_renderer.cc
++++ b/d3d11_renderer.cc
+@@ -25,7 +25,7 @@ D3D11Renderer::D3D11Renderer(int32_t width, int32_t height,
+   if (!CreateD3D11Device(flutter_adapter)) {
+     throw std::runtime_error("Unable to create Direct3D 11 device.");
+   }
+-  if (!CreateMailbox()) {
++  if (!CreateMailbox(width, height)) {
+     throw std::runtime_error("Unable to create mailbox swap chain.");
+   }
+   instance_count_++;
+@@ -38,37 +38,8 @@ D3D11Renderer::~D3D11Renderer() {
+   instance_count_--;
+ }
+ 
+-void D3D11Renderer::SetSize(int32_t width, int32_t height) {
+-  if (width == width_ && height == height_) return;
+-  width_ = width;
+-  height_ = height;
+-  if (mailbox_swap_chain_) {
+-    const HRESULT hr = mailbox_swap_chain_->Resize(width_, height_);
+-    if (FAILED(hr)) {
+-      std::cout << "media_kit: D3D11Renderer: Mailbox resize failed (hr=0x"
+-                << std::hex << hr << std::dec << ")" << std::endl;
+-    }
+-  }
+-}
+-
+-void D3D11Renderer::ProducerCommit() {
+-  if (mailbox_swap_chain_) {
+-    mailbox_swap_chain_->ProducerCommit();
+-  }
+-}
+-
+-HANDLE D3D11Renderer::ConsumerAcquire() {
+-  if (mailbox_swap_chain_) {
+-    return mailbox_swap_chain_->ConsumerAcquire();
+-  }
+-  return nullptr;
+-}
+-
+-HANDLE D3D11Renderer::ReadHandleSnapshot() const {
+-  if (mailbox_swap_chain_) {
+-    return mailbox_swap_chain_->ReadHandleSnapshot();
+-  }
+-  return nullptr;
++bool D3D11Renderer::SetSize(int32_t width, int32_t height) {
++  return (width == width_ && height == height_) || CreateMailbox(width, height);
+ }
+ 
+ bool D3D11Renderer::CreateD3D11Device(IDXGIAdapter* flutter_adapter) {
+@@ -132,10 +103,10 @@ bool D3D11Renderer::CreateD3D11Device(IDXGIAdapter* flutter_adapter) {
+   return true;
+ }
+ 
+-bool D3D11Renderer::CreateMailbox() {
++bool D3D11Renderer::CreateMailbox(int32_t width, int32_t height) {
+   MailboxSwapChain* raw = nullptr;
+   const HRESULT hr =
+-      MailboxSwapChain::Create(d3d_11_device_.Get(), width_, height_, &raw);
++      MailboxSwapChain::Create(d3d_11_device_.Get(), width, height, &raw);
+   if (FAILED(hr)) {
+     std::cout << "media_kit: D3D11Renderer: MailboxSwapChain::Create failed "
+                  "(hr=0x"
+@@ -143,5 +114,7 @@ bool D3D11Renderer::CreateMailbox() {
+     return false;
+   }
+   mailbox_swap_chain_.Attach(raw);
++  width_ = width;
++  height_ = height;
+   return true;
+ }
+diff --git a/d3d11_renderer.h b/d3d11_renderer.h
+index 7b67ccd35..e7575b323 100644
+--- a/d3d11_renderer.h
++++ b/d3d11_renderer.h
+@@ -21,20 +21,7 @@
+ #include "mailbox_swap_chain.h"
+ #include "utils.h"
+ 
+-// D3D11Renderer creates a D3D11 device and owns a MailboxSwapChain that
+-// implements the lock-free triple-buffer mailbox between the libmpv rendering
+-// thread (producer) and Flutter's render thread (consumer).
+-//
+-// The MailboxSwapChain is passed directly to mpv as the IDXGISwapChain* in
+-// mpv_dxgi_init_params.  mpv calls GetBuffer(0, ...) to obtain a render
+-// target and submits GPU work into it.  The plugin then calls
+-// ProducerCommit(), which (a) signals a fence on the submitted work,
+-// (b) non-blockingly checks the *previous* frame's fence and, if already
+-// GPU-complete, promotes it to latest_completed_slot_, and (c) atomically
+-// publishes write_slot_ as the new pending frame.  Flutter's
+-// GpuSurfaceTexture callback calls ConsumerAcquire() — a single acquire
+-// load of latest_completed_slot_ — to receive the DXGI shared HANDLE of
+-// the newest confirmed frame, with no copy, no flush, and no OS lock.
++// One D3D11 device shared by mpv and successive generations of mailboxes.
+ class D3D11Renderer {
+  public:
+   int32_t width() const { return width_; }
+@@ -56,29 +43,14 @@ class D3D11Renderer {
+                          IDXGIAdapter* flutter_adapter = nullptr);
+   ~D3D11Renderer();
+ 
+-  // Recreates the three mailbox slots at the new dimensions.
+-  // Must be called from the producer thread only.
+-  void SetSize(int32_t width, int32_t height);
+-
+-  // Called from the producer thread (mpv thread pool) after
+-  // mpv_render_context_render returns.  Signals the frame fence, then
+-  // non-blockingly attempts to promote the previous pending frame to
+-  // latest_completed_slot_, and finally publishes the new pending frame.
+-  void ProducerCommit();
+-
+-  // Called from the consumer thread (Flutter GpuSurfaceTexture callback).
+-  // Returns the DXGI shared HANDLE of the most recent fence-confirmed frame
+-  // via a single atomic load — no fence poll, no flush, no stall.
+-  HANDLE ConsumerAcquire();
+-
+-  // Returns the DXGI shared HANDLE for the current read slot without
+-  // advancing mailbox state.  Used once during texture registration before
+-  // the consumer thread starts.
+-  HANDLE ReadHandleSnapshot() const;
++  bool SetSize(int32_t width, int32_t height);
++  Microsoft::WRL::ComPtr<MailboxSwapChain> mailbox() const {
++    return mailbox_swap_chain_;
++  }
+ 
+  private:
+   bool CreateD3D11Device(IDXGIAdapter* flutter_adapter);
+-  bool CreateMailbox();
++  bool CreateMailbox(int32_t width, int32_t height);
+ 
+   int32_t width_ = 1;
+   int32_t height_ = 1;
+diff --git a/mailbox_swap_chain.cc b/mailbox_swap_chain.cc
+index 136e641c7..c27cdcf35 100644
+--- a/mailbox_swap_chain.cc
++++ b/mailbox_swap_chain.cc
+@@ -10,9 +10,7 @@
+ 
+ #include <iostream>
+ 
+-MailboxSwapChain::~MailboxSwapChain() {
+-  ReleaseSlots();
+-}
++MailboxSwapChain::~MailboxSwapChain() = default;
+ 
+ HRESULT MailboxSwapChain::Create(ID3D11Device* device,
+                                   int32_t width,
+@@ -86,7 +84,7 @@ HRESULT STDMETHODCALLTYPE MailboxSwapChain::GetBuffer(UINT Buffer,
+     return E_NOINTERFACE;
+   }
+ 
+-  ID3D11Texture2D* tex = slots_[write_slot_].texture.Get();
++  ID3D11Texture2D* tex = slots_[frames_.write_slot()].texture.Get();
+   if (!tex) return E_FAIL;
+ 
+   tex->AddRef();
+@@ -110,119 +108,20 @@ MailboxSwapChain::GetDesc(DXGI_SWAP_CHAIN_DESC* pDesc) {
+   return S_OK;
+ }
+ 
+-void MailboxSwapChain::ProducerCommit() {
+-  auto& ws = slots_[write_slot_];
+-  context4_->Signal(ws.fence.Get(), ++ws.fence_value);
+-  // PiliPlus4WOA: immediately flush the Signal command so the Qualcomm Adreno
+-  // GPU driver does not buffer it indefinitely in CPU driver memory.
++bool MailboxSwapChain::ProducerCommit() {
++  const uint64_t sequence = submitted_ + 1;
++  if (FAILED(context4_->Signal(fence_.Get(), sequence))) return false;
++  // Adreno can buffer the Signal until an explicit submission.
+   context4_->Flush();
+-
+-  // This runs one full render-cycle after the *previous* Signal was enqueued.
+-  // By then the D3D11 runtime has had ample opportunity to submit the prior
+-  // command buffer to the GPU, so GetCompletedValue() is far more likely to
+-  // have advanced than it would be inside ConsumerAcquire (which can be
+-  // called microseconds after the Signal).  The check is non-blocking: if
+-  // the fence isn't done yet, we simply leave latest_completed_slot_ as-is
+-  // and try again next frame.
+-  //
+-  // On success we do a combined promotion CAS on mailbox_state_:
+-  //   (has_pending=1, pending=P, completed=C, free=F)
+-  //   → (has_pending=0, extra=C, completed=P, free=F)
+-  // then store latest_completed_slot_ = P with release ordering so that
+-  // ConsumerAcquire's acquire load cannot observe P before mailbox_state_
+-  // reflects P in the 'completed' role (i.e., protected from the producer).
+-  {
+-    uint32_t snap = mailbox_state_.load(std::memory_order_acquire);
+-    if (snap & (1u << 6)) {  // has_pending
+-      const int pend = static_cast<int>((snap >> 4) & 0x3u);
+-      const int comp = static_cast<int>((snap >> 2) & 0x3u);
+-      const int fr   = static_cast<int>( snap        & 0x3u);
+-      if (slots_[pend].fence->GetCompletedValue() >=
+-          slots_[pend].fence_value) {
+-        const uint32_t snap_desired =
+-            (static_cast<uint32_t>(comp) << 4) |
+-            (static_cast<uint32_t>(pend) << 2) |
+-            static_cast<uint32_t>(fr);
+-        if (mailbox_state_.compare_exchange_strong(
+-                snap, snap_desired,
+-                std::memory_order_acq_rel,
+-                std::memory_order_relaxed)) {
+-          latest_completed_slot_.store(pend, std::memory_order_release);
+-        }
+-        // CAS failure means no concurrent writer exists (ProducerCommit is
+-        // called from a single producer thread); the only way it can fail is
+-        // if mailbox_state_ was already has_pending=0, which means nothing
+-        // to promote.  Either way, leave latest_completed_slot_ untouched.
+-      }
+-    }
+-  }
+-
+-  // Desired state:
+-  //   has_pending = 1
+-  //   pending     = write_slot_          (new latest frame)
+-  //   completed   = old completed_slot   (unchanged)
+-  //   free        = old pending_or_extra (recycled: was old pending or extra_free)
+-  //
+-  // new write_slot_ (producer-private) = old free_slot.
+-  uint32_t expected = mailbox_state_.load(std::memory_order_relaxed);
+-  while (true) {
+-    const int old_free      = static_cast<int>( expected        & 0x3u);
+-    const int old_completed = static_cast<int>((expected >> 2)  & 0x3u);
+-    const int old_poe       = static_cast<int>((expected >> 4)  & 0x3u);
+-    const uint32_t desired =
+-        (1u << 6) |
+-        (static_cast<uint32_t>(write_slot_)   << 4) |
+-        (static_cast<uint32_t>(old_completed) << 2) |
+-        static_cast<uint32_t>(old_poe);
+-    if (mailbox_state_.compare_exchange_weak(
+-            expected, desired,
+-            std::memory_order_release,
+-            std::memory_order_relaxed)) {
+-      write_slot_ = old_free;
+-      break;
+-    }
+-  }
++  submitted_ = sequence;
++  frames_.Commit(sequence, fence_->GetCompletedValue());
++  return true;
+ }
+ 
+ HANDLE MailboxSwapChain::ConsumerAcquire() {
+-  // PiliPlus4WOA: non-blockingly promote a fence-completed pending slot while
+-  // keeping the 4-slot rotating DXGI shared handles lock-free (no CopyResource,
+-  // no ID3D11Multithread contention with d3d11va, and fresh handle re-binding
+-  // in Flutter ExternalTextureD3d when resuming from background playback).
+-  // Read the completed slot directly from mailbox_state_ to avoid any stale
+-  // overwrite race on latest_completed_slot_.
+-  uint32_t snap = mailbox_state_.load(std::memory_order_acquire);
+-  if (snap & (1u << 6)) {  // has_pending
+-    const int pend = static_cast<int>((snap >> 4) & 0x3u);
+-    const int comp = static_cast<int>((snap >> 2) & 0x3u);
+-    const int fr   = static_cast<int>(snap & 0x3u);
+-    auto* fence = slots_[pend].fence.Get();
+-    if (fence != nullptr &&
+-        fence->GetCompletedValue() >= slots_[pend].fence_value) {
+-      const uint32_t snap_desired =
+-          (static_cast<uint32_t>(comp) << 4) |
+-          (static_cast<uint32_t>(pend) << 2) |
+-          static_cast<uint32_t>(fr);
+-      if (mailbox_state_.compare_exchange_strong(
+-              snap, snap_desired,
+-              std::memory_order_acq_rel,
+-              std::memory_order_acquire)) {
+-        return slots_[pend].shared_handle;
+-      }
+-    }
+-  }
+-  const int completed = static_cast<int>((snap >> 2) & 0x3u);
+-  return slots_[completed].shared_handle;
+-}
+-
+-HRESULT MailboxSwapChain::Resize(int32_t width, int32_t height) {
+-  ReleaseSlots();
+-  width_ = (width > 0) ? width : 1;
+-  height_ = (height > 0) ? height : 1;
+-  mailbox_state_.store(57u, std::memory_order_relaxed);
+-  latest_completed_slot_.store(2, std::memory_order_relaxed);
+-  write_slot_ = 0;
+-  return AllocateSlots();
++  const uint64_t completed = fence_->GetCompletedValue();
++  if (completed == UINT64_MAX) return nullptr;  // Device removed.
++  return slots_[frames_.Acquire(completed)].shared_handle;
+ }
+ 
+ HRESULT MailboxSwapChain::AllocateSlots() {
+@@ -276,26 +175,7 @@ HRESULT MailboxSwapChain::AllocateSlots() {
+       return hr;
+     }
+ 
+-    hr = device5->CreateFence(0, D3D11_FENCE_FLAG_NONE,
+-                              __uuidof(ID3D11Fence),
+-                              (void**)&slots_[i].fence);
+-    if (FAILED(hr)) {
+-      std::cout << "media_kit: MailboxSwapChain: CreateFence slot " << i
+-                << " failed (hr=0x" << std::hex << hr << std::dec << ")"
+-                << std::endl;
+-      return hr;
+-    }
+-    slots_[i].fence_value = 0;
+   }
+-
+-  return S_OK;
++  return device5->CreateFence(0, D3D11_FENCE_FLAG_NONE,
++                              IID_PPV_ARGS(fence_.GetAddressOf()));
+ }
+-
+-void MailboxSwapChain::ReleaseSlots() {
+-  for (auto& slot : slots_) {
+-    slot.texture.Reset();
+-    slot.shared_handle = nullptr;
+-    slot.fence.Reset();
+-    slot.fence_value = 0;
+-  }
+-}
+\ No newline at end of file
+diff --git a/mailbox_swap_chain.h b/mailbox_swap_chain.h
+index 1a5b8b24d..6000c54f0 100644
+--- a/mailbox_swap_chain.h
++++ b/mailbox_swap_chain.h
+@@ -18,25 +18,9 @@
+ #include <atomic>
+ #include <cstdint>
+ 
+-// Minimal IDXGISwapChain facade backed by a lock-free 4-slot mailbox with
+-// a last-completed-frame cache.
+-//
+-// Four BGRA8 textures are kept, each with a DXGI shared HANDLE.
+-// mailbox_state_ is a single atomic<uint32_t>:
+-//   bits [1:0] = free_slot         (0-3): producer takes this for the next frame
+-//   bits [3:2] = completed_slot    (0-3): most recent fence-confirmed frame;
+-//                                          safe Consumer fallback at any time
+-//   bits [5:4] = pending_or_extra  (0-3): has_pending=1 → latest submitted frame
+-//                                          (fence may still be in-flight);
+-//                                          has_pending=0 → second free slot
+-//   bit  [6]   = has_pending            : 1 = a new frame is waiting to be consumed
+-//
+-// 4-slot invariant (all roles are always distinct):
+-//   has_pending=1: write_slot_(private) | free | pending | completed  = 4 slots
+-//   has_pending=0: write_slot_(private) | free | extra_free | completed = 4 slots
+-//
+-// Initial value 57u = 0b0_11_10_01:
+-//   has_pending=0, extra_free=3, completed=2, free=1, write_slot_=0 (private)
++#include "frame_mailbox.h"
++
++// One generation of four shared D3D11 textures, all using one GPU timeline.
+ class MailboxSwapChain final : public IDXGISwapChain {
+  public:
+   // Returns an AddRef'd pointer (ref count = 1). device must outlive this.
+@@ -105,31 +89,9 @@ class MailboxSwapChain final : public IDXGISwapChain {
+     return E_NOTIMPL;
+   }
+ 
+-  // Called from the producer thread after mpv_render_context_render returns.
+-  // In addition to publishing write_slot_ as the new pending frame, it
+-  // non-blockingly polls the *previous* pending frame's fence and, if the GPU
+-  // has already completed it, promotes it to completed and updates
+-  // latest_completed_slot_ (release store).  This is the sole site that
+-  // advances latest_completed_slot_; ConsumerAcquire never touches the fence.
+-  void ProducerCommit();
+-
+-  // Called from the consumer thread (Flutter GpuSurfaceTexture callback).
+-  // Returns the DXGI shared HANDLE of the most recent fence-confirmed frame.
+-  // Implementation is a single acquire load of latest_completed_slot_ —
+-  // no CAS, no fence poll, no flush, no stall, no KeyedMutex.
++  bool ProducerCommit();
+   HANDLE ConsumerAcquire();
+ 
+-  // Recreates all three texture slots at the new dimensions.
+-  // Must only be called from the producer thread with no active consumer.
+-  HRESULT Resize(int32_t width, int32_t height);
+-
+-  // Returns the latest GPU-confirmed HANDLE without advancing mailbox state.
+-  // Safe to call before the consumer thread starts.
+-  HANDLE ReadHandleSnapshot() const {
+-    return slots_[latest_completed_slot_.load(std::memory_order_acquire)]
+-        .shared_handle;
+-  }
+-
+   int32_t width() const { return width_; }
+   int32_t height() const { return height_; }
+ 
+@@ -141,13 +103,10 @@ class MailboxSwapChain final : public IDXGISwapChain {
+   MailboxSwapChain& operator=(const MailboxSwapChain&) = delete;
+ 
+   HRESULT AllocateSlots();
+-  void ReleaseSlots();
+ 
+   struct TextureSlot {
+     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+     HANDLE shared_handle = nullptr;
+-    Microsoft::WRL::ComPtr<ID3D11Fence> fence;
+-    uint64_t fence_value = 0;
+   };
+ 
+   ID3D11Device* device_ = nullptr;
+@@ -158,18 +117,9 @@ class MailboxSwapChain final : public IDXGISwapChain {
+ 
+   TextureSlot slots_[4];
+ 
+-  // Lock-free mailbox state — see bit-field comment at top of class.
+-  // Initial value 57u = 0b0_11_10_01.
+-  std::atomic<uint32_t> mailbox_state_{57u};
+-
+-  // Cache of the most recently fence-confirmed completed slot.
+-  // ConsumerAcquire reads this directly (one atomic load, no CAS, no fence
+-  // poll).  Updated by ProducerCommit after a successful non-blocking
+-  // pending→completed promotion.  Initialised to 2, which matches the
+-  // 'completed' field in mailbox_state_'s initial value 57u.
+-  std::atomic<int> latest_completed_slot_{2};
+-
+-  int write_slot_ = 0;  // producer-private
++  FrameMailbox frames_;
++  Microsoft::WRL::ComPtr<ID3D11Fence> fence_;
++  uint64_t submitted_ = 0;
+ 
+   std::atomic<ULONG> ref_count_{1u};
+ };
+diff --git a/render_trace.h b/render_trace.h
+index fb6004b70..8171b988c 100644
+--- a/render_trace.h
++++ b/render_trace.h
+@@ -25,6 +25,7 @@
+ 
+ #include <Windows.h>
+ 
++#include <atomic>
+ #include <cstdio>
+ #include <string>
+ 
+@@ -36,7 +37,8 @@ struct PiliRenderTrace {
+   long long frame = 0;
+   long long render = 0;
+   long long commit = 0;
+-  long long cb = 0;
++  std::atomic<long long> cb{0};
++  std::atomic<long long> advanced{0};
+   long long mark = 0;
+   long long swap = 0;
+ 
+@@ -80,9 +82,9 @@ struct PiliRenderTrace {
+     if (::fopen_s(&f, path.c_str(), "a") == 0 && f != nullptr) {
+       std::fprintf(f,
+                    "t=%lu frame=%lld render=%lld commit=%lld cb=%lld "
+-                   "mark=%lld swap=%lld\n",
+-                   static_cast<unsigned long>(now), frame, render, commit, cb,
+-                   mark, swap);
++                   "mark=%lld swap=%lld advanced=%lld\n",
++                   static_cast<unsigned long>(now), frame, render, commit, cb.load(),
++                   mark, swap, advanced.load());
+       std::fclose(f);
+     }
+   }
+diff --git a/video_output.cc b/video_output.cc
+index 280618d7c..1b99d8f24 100644
+--- a/video_output.cc
++++ b/video_output.cc
+@@ -143,6 +143,8 @@ VideoOutput::~VideoOutput() {
+     // Stop the producer before draining queued tasks that borrow this object.
+     mpv_render_context_set_update_callback(render_context_, nullptr, nullptr);
+   }
++  // Finish any resize already in progress before choosing the texture to retire.
++  thread_pool_ref_->Post([] {}).wait();
+   auto promise = std::promise<void>();
+   // PiliPlus4WOA: free the mpv render context **before** the D3D11 renderer
+   // (and with it the D3D11 device & swap chain) is destroyed. mpv's DXGI
+@@ -157,7 +159,7 @@ VideoOutput::~VideoOutput() {
+     std::lock_guard<std::mutex> lock(textures_mutex_);
+     texture_variants_.clear();
+     // H/W
+-    textures_.clear();
++    gpu_texture_.reset();
+     // S/W
+     pixel_buffer_textures_.clear();
+     // Free D3D11Renderer through the thread pool
+@@ -205,7 +207,7 @@ void VideoOutput::NotifyRender() {
+ 
+ void VideoOutput::Render() {
+   g_piliTrace.render++;
+-  if (texture_id_) {
++  if (texture_id_ || d3d11_renderer_ != nullptr) {
+     // H/W
+     if (d3d11_renderer_ != nullptr) {
+       // Advanced-control flow: mpv tells us when a new frame is ready.
+@@ -219,8 +221,8 @@ void VideoOutput::Render() {
+       // fence-confirmed slot, so mpv never overwrites the frame Flutter is
+       // currently displaying.
+       void* buffer = nullptr;
+-      const HRESULT hr = d3d11_renderer_->swap_chain()->GetBuffer(
+-          0, __uuidof(ID3D11Texture2D), &buffer);
++      const HRESULT hr = texture_id_ ? d3d11_renderer_->swap_chain()->GetBuffer(
++          0, __uuidof(ID3D11Texture2D), &buffer) : E_FAIL;
+       if (SUCCEEDED(hr) && buffer != nullptr) {
+         auto* target = static_cast<ID3D11Texture2D*>(buffer);
+         mpv_d3d11_fbo fbo{target};
+@@ -232,18 +234,23 @@ void VideoOutput::Render() {
+         target->Release();
+         mpv_render_context_report_swap(render_context_);
+         g_piliTrace.swap++;
+-        if (render_res >= 0) {
+-          d3d11_renderer_->ProducerCommit();
++        if (render_res >= 0 && d3d11_renderer_->mailbox()->ProducerCommit()) {
+           g_piliTrace.commit++;
+         }
+       } else {
+         std::cout << "media_kit: VideoOutput: could not obtain a D3D11 render "
+                      "target (hr=0x"
+                   << std::hex << hr << std::dec << ")" << std::endl;
+-        // Always report_swap after MPV_RENDER_UPDATE_FRAME under
+-        // ADVANCED_CONTROL so vo_libmpv does not stall waiting for flip_count.
++        // Consume this update even when Flutter could not register a target.
++        int skip = 1;
++        mpv_render_param params[] = {
++            {MPV_RENDER_PARAM_SKIP_RENDERING, &skip},
++            {MPV_RENDER_PARAM_INVALID, nullptr},
++        };
++        mpv_render_context_render(render_context_, params);
+         mpv_render_context_report_swap(render_context_);
+         g_piliTrace.swap++;
++        return;
+       }
+     }
+     // S/W
+@@ -282,9 +289,10 @@ void VideoOutput::Render() {
+ 
+ void VideoOutput::SetTextureUpdateCallback(
+     std::function<void(int64_t, int64_t, int64_t)> callback) {
+-  texture_update_callback_ = callback;
+-  auto [width, height] = GetVideoDimensions();
+-  texture_update_callback_(texture_id_, width, height);
++  thread_pool_ref_->Post([this, callback = std::move(callback)] {
++    texture_update_callback_ = callback;
++    texture_update_callback_(texture_id_, width(), height());
++  }).wait();
+ }
+ 
+ void VideoOutput::SetSize(std::optional<int64_t> width,
+@@ -346,8 +354,8 @@ void VideoOutput::CheckAndResize() {
+   }
+   int64_t current_width = -1, current_height = -1;
+   if (d3d11_renderer_ != nullptr) {
+-    current_width = d3d11_renderer_->width();
+-    current_height = d3d11_renderer_->height();
++    current_width = registered_width_;
++    current_height = registered_height_;
+   }
+   if (pixel_buffer_ != nullptr) {
+     // PiliPlus4WOA: a lookup can miss during the texture registration window;
+@@ -363,7 +371,7 @@ void VideoOutput::CheckAndResize() {
+   // Either H/W or S/W rendered.
+   assert(current_width > 0);
+   assert(current_height > 0);
+-  if (required_width == current_width && required_height == current_height) {
++  if (texture_id_ && required_width == current_width && required_height == current_height) {
+     // No creation of new texture required.
+     return;
+   }
+@@ -372,7 +380,41 @@ void VideoOutput::CheckAndResize() {
+ 
+ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+   std::cout << required_width << " " << required_height << std::endl;
+-  // Unregister previously registered texture & delete underlying objects.
++  if (d3d11_renderer_ != nullptr) {
++    if (!d3d11_renderer_->SetSize(static_cast<int32_t>(required_width),
++                                  static_cast<int32_t>(required_height))) {
++      return;  // The previous texture remains usable. Retry on the next frame.
++    }
++    const auto mailbox = d3d11_renderer_->mailbox();
++    auto desc = std::make_shared<FlutterDesktopGpuSurfaceDescriptor>();
++    desc->struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
++    desc->width = desc->visible_width = mailbox->width();
++    desc->height = desc->visible_height = mailbox->height();
++    desc->format = kFlutterDesktopPixelFormatBGRA8888;
++    auto texture = std::make_shared<flutter::TextureVariant>(
++        flutter::GpuSurfaceTexture(kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle,
++            [mailbox, desc](auto, auto) {
++              g_piliTrace.cb++;
++              const HANDLE handle = mailbox->ConsumerAcquire();
++              if (handle && handle != desc->handle) g_piliTrace.advanced++;
++              desc->handle = handle;
++              return handle ? desc.get() : nullptr;
++            }));
++    auto* registrar = registrar_->texture_registrar();
++    const auto id = registrar->RegisterTexture(texture.get());
++    if (id < 0) return;
++    if (gpu_texture_) {
++      registrar->UnregisterTexture(texture_id_,
++          [retired = std::move(gpu_texture_)] { (void)retired; });
++    }
++    gpu_texture_ = std::move(texture);
++    texture_id_ = id;
++    registered_width_ = required_width;
++    registered_height_ = required_height;
++    texture_update_callback_(id, required_width, required_height);
++    return;
++  }
++  // Unregister previously registered software texture.
+   if (texture_id_) {
+     registrar_->texture_registrar()->UnregisterTexture(
+         texture_id_, [&, id = texture_id_]() {
+@@ -386,10 +428,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+             if (texture_variants_.find(id) != texture_variants_.end()) {
+               texture_variants_.erase(id);
+             }
+-            // H/W
+-            if (textures_.find(id) != textures_.end()) {
+-              textures_.erase(id);
+-            }
+             // S/W
+             if (pixel_buffer_textures_.find(id) !=
+                 pixel_buffer_textures_.end()) {
+@@ -399,61 +437,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+         });
+     texture_id_ = 0;
+   }
+-  // H/W
+-  if (d3d11_renderer_ != nullptr) {
+-    // Resize the D3D11 texture.
+-    d3d11_renderer_->SetSize(static_cast<int32_t>(required_width),
+-                            static_cast<int32_t>(required_height));
+-
+-    auto texture = std::make_unique<FlutterDesktopGpuSurfaceDescriptor>();
+-    texture->struct_size = sizeof(FlutterDesktopGpuSurfaceDescriptor);
+-    // Seed with the latest-completed-slot handle so Flutter has a valid
+-    // surface even before the first mpv frame is committed.
+-    texture->handle = d3d11_renderer_->ReadHandleSnapshot();
+-    texture->width = texture->visible_width = d3d11_renderer_->width();
+-    texture->height = texture->visible_height = d3d11_renderer_->height();
+-    texture->release_context = nullptr;
+-    texture->release_callback = [](void*) {};
+-    texture->format = kFlutterDesktopPixelFormatBGRA8888;
+-
+-    auto texture_variant =
+-        std::make_unique<flutter::TextureVariant>(flutter::GpuSurfaceTexture(
+-            kFlutterDesktopGpuSurfaceTypeDxgiSharedHandle, [&](auto, auto) {
+-              std::lock_guard<std::mutex> lock(textures_mutex_);
+-              if (texture_id_) {
+-                g_piliTrace.cb++;
+-                // PiliPlus4WOA: RegisterTexture() hands this callback to the
+-                // engine before textures_.emplace() runs, so a lookup can
+-                // legally miss. Report "no descriptor" instead of throwing.
+-                const auto mk_it = textures_.find(texture_id_);
+-                if (mk_it == textures_.end()) {
+-                  return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
+-                }
+-                auto* desc = mk_it->second.get();
+-                // ConsumerAcquire() is lock-free.  texture_id_ != 0 implies
+-                // d3d11_renderer_ is valid: UnregisterTexture guarantees that
+-                // Flutter stops invoking this callback before the destructor
+-                // resets d3d11_renderer_.
+-                desc->handle = d3d11_renderer_->ConsumerAcquire();
+-                if (!desc->handle) {
+-                  return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
+-                }
+-                return desc;
+-              }
+-              return (FlutterDesktopGpuSurfaceDescriptor*)nullptr;
+-            }));
+-    // Register new texture.
+-    texture_id_ =
+-        registrar_->texture_registrar()->RegisterTexture(texture_variant.get());
+-    std::cout << "media_kit: VideoOutput: Create Texture: " << texture_id_
+-              << std::endl;
+-    std::lock_guard<std::mutex> lock(textures_mutex_);
+-    textures_.emplace(std::make_pair(texture_id_, std::move(texture)));
+-    texture_variants_.emplace(
+-        std::make_pair(texture_id_, std::move(texture_variant)));
+-    // Notify public texture update callback.
+-    texture_update_callback_(texture_id_, required_width, required_height);
+-  }
+   // S/W
+   if (pixel_buffer_ != nullptr) {
+     auto pixel_buffer_texture = std::make_unique<FlutterDesktopPixelBuffer>();
+diff --git a/video_output.h b/video_output.h
+index 44452d2cc..3dfbd2ea7 100644
+--- a/video_output.h
++++ b/video_output.h
+@@ -133,7 +133,7 @@ class VideoOutput {
+   // For preventing any asynchronous operations (primarily texture objects
+   // deletion after unregister in |Resize|) access this object after
+   // destruction.
+-  bool destroyed_ = false;
++  std::atomic<bool> destroyed_{false};
+   std::atomic<bool> render_pending_{false};
+ 
+   std::mutex textures_mutex_ = std::mutex();
+@@ -144,9 +144,9 @@ class VideoOutput {
+   // H/W rendering.
+ 
+   std::unique_ptr<D3D11Renderer> d3d11_renderer_ = nullptr;
+-  std::unordered_map<int64_t,
+-                     std::unique_ptr<FlutterDesktopGpuSurfaceDescriptor>>
+-      textures_ = {};
++  std::shared_ptr<flutter::TextureVariant> gpu_texture_;
++  int64_t registered_width_ = 1;
++  int64_t registered_height_ = 1;
+ 
+   // S/W rendering.
+ 

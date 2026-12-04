@@ -154,7 +154,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   const LRESULT result =
       Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-  if (message == WM_SIZE || message == WM_SHOWWINDOW) {
+  if (message == WM_SIZE || message == WM_SHOWWINDOW ||
+      message == WM_WINDOWPOSCHANGED) {
     UpdatePlaybackKeepAliveTimer();
   }
   return result;
