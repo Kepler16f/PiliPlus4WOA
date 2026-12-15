@@ -5,7 +5,7 @@ import 'dart:ui';
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/extra_hittest_stack.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart';
@@ -40,7 +40,6 @@ import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/view/view.dart';
 import 'package:PiliPlus/services/service_locator.dart';
-import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
@@ -188,7 +187,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     plPlayerController.removeStatusLister(playerListener);
     liveController
       ..danmakuController?.clear()
-      ..stopService()
+      ..stopService(stopTrace: false)
       ..isPlaying = plPlayerController.playerStatus.isPlaying;
     super.didPushNext();
   }
@@ -231,11 +230,11 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       if (!plPlayerController.showDanmaku) {
         liveController
           ..refreshMsgIfNeeded()
-          ..startService(startDM: false);
+          ..startService(startTrace: false, startDM: false);
         plPlayerController.showDanmaku = true;
       }
     } else if (state == .paused) {
-      liveController.stopService(stopDM: false);
+      liveController.stopService(stopTrace: false, stopDM: false);
       plPlayerController
         ..showDanmaku = false
         ..danmakuController?.clear();

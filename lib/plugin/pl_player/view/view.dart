@@ -7,7 +7,7 @@ import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/style.dart';
 import 'package:PiliPlus/common/widgets/cropped_image.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/disabled_icon.dart';
 import 'package:PiliPlus/common/widgets/gesture/immediate_tap_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/gesture/mouse_interactive_viewer.dart';
@@ -954,32 +954,23 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
       BottomControlType.qa => Obx(
         () {
-          final VideoQuality? currentVideoQa =
-              videoDetailController.currentVideoQa.value;
-          if (currentVideoQa == null) {
-            return const SizedBox.shrink();
-          }
-          final PlayUrlModel videoInfo = videoDetailController.data;
-          if (videoInfo.dash == null) {
-            return const SizedBox.shrink();
-          }
-          final videoFormat = videoInfo.supportFormats!;
-          final totalQaSam = videoFormat.length;
-          final usefulQaSam = videoInfo.dash!.video!
-              .map((i) => i.id)
-              .toSet()
-              .length;
+          final currentVideoQa = videoDetailController.currentVideoQa.value;
+          if (currentVideoQa == null) return const SizedBox.shrink();
           return PopupMenuButton<int>(
             tooltip: '画质',
             requestFocus: false,
             initialValue: currentVideoQa.code,
             color: Colors.black.withValues(alpha: 0.8),
             itemBuilder: (context) {
+              final videoInfo = videoDetailController.data;
+              final videoFormat = videoInfo.supportFormats;
+              final availableQa = videoInfo.dash?.video?.availableVideoQualities;
+              if (videoFormat == null || availableQa == null) return const [];
               return List.generate(
-                totalQaSam,
+                videoFormat.length,
                 (index) {
                   final item = videoFormat[index];
-                  final enabled = index >= totalQaSam - usefulQaSam;
+                  final enabled = availableQa.contains(item.quality);
                   return PopupMenuItem<int>(
                     enabled: enabled,
                     height: 35,
@@ -2115,7 +2106,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         if (isFullScreen || plPlayerController.isDesktopPip) ...[
           // 锁
           if (plPlayerController.showFsLockBtn)
-            ViewSafeArea(
+            ViewSafeArea.only(
               right: false,
               left: !plPlayerController.removeSafeArea,
               child: Align(
@@ -2159,7 +2150,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
           // 截图
           if (plPlayerController.showFsScreenshotBtn)
-            ViewSafeArea(
+            ViewSafeArea.only(
               left: false,
               right: !plPlayerController.removeSafeArea,
               child: Obx(

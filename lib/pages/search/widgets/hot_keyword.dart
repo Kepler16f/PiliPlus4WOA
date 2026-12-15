@@ -27,9 +27,6 @@ class SliverHotKeyword extends StatelessWidget {
       color: ColorScheme.of(context).outline,
     );
 
-    late final cacheHeight = (MediaQuery.devicePixelRatioOf(context) * 15.0)
-        .round();
-
     return SliverToBoxAdapter(
       child: _HotKeywordGrid(
         mainAxisSpacing: 5,
@@ -65,9 +62,8 @@ class SliverHotKeyword extends StatelessWidget {
                               padding: const .only(left: 4),
                               child: CachedNetworkImage(
                                 height: 15,
-                                memCacheHeight: cacheHeight,
+
                                 imageUrl: ImageUtils.thumbnailUrl(i.icon!),
-                                placeholder: (_, _) => const SizedBox.shrink(),
                               ),
                             )
                           else if (i.showLiveIcon == true)
@@ -77,7 +73,6 @@ class SliverHotKeyword extends StatelessWidget {
                                 Assets.livingRect,
                                 width: 48,
                                 height: 15,
-                                cacheHeight: cacheHeight,
                               ),
                             )
                           else if (i.recommendReason?.isNotEmpty == true)

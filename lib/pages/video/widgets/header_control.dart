@@ -4,7 +4,7 @@ import 'dart:io' show Platform;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:PiliPlus/common/widgets/button/icon_button.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/dialog/report.dart';
 import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/common/widgets/marquee.dart';
@@ -422,7 +422,6 @@ class HeaderControlState extends State<HeaderControl>
                     Get.back();
                     shutdownTimerService.showScheduleExitDialog(
                       this.context,
-                      isFullScreen: isFullScreen,
                     );
                   },
                   leading: const Icon(Icons.hourglass_top_outlined, size: 20),
@@ -1052,7 +1051,7 @@ class HeaderControlState extends State<HeaderControl>
                         horizontal: 20,
                       ),
                       title: Text(item.quality),
-                      subtitle: Text(
+                      subtitle: item.codecs == null ? null : Text(
                         item.codecs!,
                         style: subTitleStyle,
                       ),

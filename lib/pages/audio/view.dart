@@ -135,7 +135,6 @@ class _AudioPageState extends State<AudioPage> {
               ..isPlaying ??= _controller.isPlaying
               ..showScheduleExitDialog(
                 context,
-                isFullScreen: false,
               ),
             icon: const Icon(Icons.schedule, size: 22),
           ),
@@ -930,7 +929,7 @@ class _AudioPageState extends State<AudioPage> {
                             src: cover,
                             width: 170,
                             height: 170,
-                            cacheWidth: false,
+                            isCacheWidth: false,
                           ),
                         ),
                       ),

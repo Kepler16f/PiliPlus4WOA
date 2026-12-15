@@ -41,19 +41,10 @@ class MemberComicItem extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AspectRatio(
-                aspectRatio: 3 / 4,
-                child: LayoutBuilder(
-                  builder:
-                      (BuildContext context, BoxConstraints boxConstraints) {
-                        return NetworkImgLayer(
-                          src: item.cover,
-                          width: boxConstraints.maxWidth,
-                          height: boxConstraints.maxHeight,
-                          borderRadius: const BorderRadius.all(
-                            Radius.circular(4),
-                          ),
-                        );
-                      },
+                aspectRatio: Style.aspectRatio3x4,
+                child: NetworkImgLayer.adaptive(
+                  src: item.cover,
+                  borderRadius: const .all(.circular(4)),
                 ),
               ),
               const SizedBox(width: 10),

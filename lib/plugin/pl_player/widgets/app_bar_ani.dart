@@ -57,7 +57,7 @@ class AppBarAni extends StatelessWidget {
         ),
         child: removeSafeArea
             ? child
-            : ViewSafeArea(
+            : ViewSafeArea.only(
                 left: isFullScreen,
                 right: isFullScreen,
                 child: child,

@@ -6,6 +6,7 @@ import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/grpc/audio.dart';
 import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pb.dart'
     show
+        BKArcPart,
         DetailItem,
         PlayURLResp,
         PlaylistSource,
@@ -479,13 +480,13 @@ class AudioController extends GetxController
               case PlayRepeat.pause:
                 break;
               case PlayRepeat.listOrder:
-                playNext(nextPart: true);
+                playNext();
                 break;
               case PlayRepeat.singleCycle:
                 onPlay();
                 break;
               case PlayRepeat.listCycle:
-                if (!playNext(nextPart: true)) {
+                if (!playNext()) {
                   if (index != null && index != 0 && playlist != null) {
                     playIndex(0);
                   } else {
@@ -722,11 +723,19 @@ class AudioController extends GetxController
     );
   }
 
+  BKArcPart? get _nextPart {
+    if (audioItem.value case DetailItem(:final parts)) {
+      final current = subId.firstOrNull;
+      final next = parts.indexWhere((item) => item.subId == current) + 1;
+      if (next > 0 && next < parts.length) return parts[next];
+    }
+    return null;
+  }
+
   bool _canPlayNext() =>
-      index != null &&
-      playlist != null &&
       player != null &&
-      index! + 1 < playlist!.length;
+      (_nextPart != null ||
+          (index != null && playlist != null && index! + 1 < playlist!.length));
 
   bool playPrev() {
     if (index != null && playlist != null && player != null) {
@@ -739,25 +748,14 @@ class AudioController extends GetxController
     return false;
   }
 
-  bool playNext({bool nextPart = false}) {
-    if (nextPart) {
-      if (audioItem.value case DetailItem(:final parts)) {
-        if (parts.length > 1) {
-          final subId = this.subId.firstOrNull;
-          final nextIndex = parts.indexWhere((e) => e.subId == subId) + 1;
-          if (nextIndex != 0 && nextIndex < parts.length) {
-            final nextPart = parts[nextIndex];
-            oid = nextPart.oid;
-            this.subId = [nextPart.subId];
-            _queryPlayUrl().then((res) {
-              if (res) {
-                _videoDetailController = null;
-              }
-            });
-            return true;
-          }
-        }
-      }
+  bool playNext() {
+    if (_nextPart case final part?) {
+      oid = part.oid;
+      subId = [part.subId];
+      _queryPlayUrl().then((res) {
+        if (res) _videoDetailController = null;
+      });
+      return true;
     }
     if (index != null && playlist != null && player != null) {
       final next = index! + 1;

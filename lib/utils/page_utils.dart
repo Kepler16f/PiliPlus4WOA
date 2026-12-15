@@ -184,7 +184,7 @@ abstract final class PageUtils {
     );
   }
 
-  static void reportVideo(int aid) {
+  static void reportVideo(Object aid) {
     Get.toNamed(
       '/webview',
       parameters: {'url': 'https://www.bilibili.com/appeal/?avid=$aid'},

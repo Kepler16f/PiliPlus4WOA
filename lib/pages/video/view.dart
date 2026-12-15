@@ -3,7 +3,7 @@ import 'dart:math';
 
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/common/style.dart';
-import 'package:PiliPlus/common/widgets/custom_icon.dart';
+import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
 import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/keep_alive_wrapper.dart';
@@ -632,10 +632,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   Widget _buildOverlayToolBar(double scrollRatio) {
     final IconData icon;
     final String playStat;
+    final status = plPlayerController?.playerStatus.value;
     if (videoDetailController.playedTime == null) {
       icon = Icons.play_arrow_rounded;
       playStat = '立即';
-    } else if (plPlayerController!.isCompleted) {
+    } else if (status == PlayerStatus.completed) {
       icon = CustomIcons.replay_rounded;
       playStat = '重新';
     } else {
@@ -1540,8 +1541,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                     src: videoDetailController.cover.value,
                     width: width,
                     height: height,
-                    cacheWidth: true,
-                    getPlaceHolder: () => Center(
+                    isCacheWidth: true,
+                    placeHolder: () => Center(
                       child: Image.asset(Assets.loading),
                     ),
                   ),
@@ -1718,7 +1719,6 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             showEpisodes: showEpisodes,
             onShowMemberPage: onShowMemberPage,
             isPortrait: isPortrait,
-            isHorizontal: isHorizontal ?? width! / height! >= kScreenRatio,
           ),
           if (needRelated && videoDetailController.showRelatedVideo) ...[
             SliverToBoxAdapter(
@@ -1742,7 +1742,6 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             heroTag: heroTag,
             showEpisodes: showEpisodes,
             showIntroDetail: showIntroDetail,
-            maxWidth: width ?? maxWidth,
             isPortrait: isPortrait,
           ),
         SliverToBoxAdapter(
@@ -2026,6 +2025,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   void onShowMemberPage(int? mid) {
+    if (mid == null) return;
     videoDetailController.childKey.currentState?.showBottomSheet(
       constraints: const BoxConstraints(),
       (context) {

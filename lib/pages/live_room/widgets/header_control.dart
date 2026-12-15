@@ -160,7 +160,9 @@ class _LiveHeaderControlState extends State<LiveHeaderControl>
               ),
               onTap: widget.onSendDanmaku,
             ),
-          if (Platform.isAndroid || (PlatformUtils.isDesktop && !isFullScreen))
+          if (Platform.isAndroid ||
+              (PlatformUtils.isDesktop &&
+                  (plPlayerController.isDesktopPip || !isFullScreen)))
             ComBtn(
               height: btnHeight,
               tooltip: '画中画',
@@ -228,7 +230,6 @@ class _LiveHeaderControlState extends State<LiveHeaderControl>
             tooltip: '定时关闭',
             onTap: () => shutdownTimerService.showScheduleExitDialog(
               context,
-              isFullScreen: isFullScreen,
               isLive: true,
             ),
             icon: const Icon(
