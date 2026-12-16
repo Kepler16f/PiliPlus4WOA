@@ -57,6 +57,19 @@ Rect calcWindowBounds({
   return Rect.fromLTWH(offset.dx, offset.dy, size.width, size.height);
 }
 
+/// nativeapi reports logical pixels. Scale once, keeping the video ratio.
+({Size target, Size minimum}) windowsPipSizes(Rect workArea, double ratio) {
+  final unit = ratio >= 1 ? Size(ratio, 1) : Size(1, 1 / ratio);
+  final fit = math.min(
+    workArea.width / unit.width,
+    workArea.height / unit.height,
+  );
+  final minimum = math.min(160.0, fit);
+  final preferred = (workArea.size.shortestSide / 3).clamp(360.0, 540.0);
+  final target = math.max(minimum, math.min(preferred, fit * 0.5));
+  return (target: unit * target, minimum: unit * minimum);
+}
+
 /// 计算桌面画中画（PiP）的初始/恢复边界。
 ///
 /// [savedPipBounds] 上次保存的 PiP 窗口边界。如果存在且合法（尺寸未异常超标且仍在屏幕范围内），
@@ -71,25 +84,29 @@ Rect calcPipBounds({
   required Rect workArea,
   Rect? savedPipBounds,
 }) {
+  // Validate both dimensions relative to the monitor, not a fixed pixel cap.
+  // A portrait window's short width is not a landscape size preference.
+  final saved = savedPipBounds;
+  final restore = saved != null &&
+      saved.width >= minSize.width - 1 &&
+      saved.height >= minSize.height - 1 &&
+      saved.width <= workArea.width * 0.65 &&
+      saved.height <= workArea.height * 0.65 &&
+      (saved.width >= saved.height) == (aspectRatio >= 1);
   final double width, height;
-  if (savedPipBounds != null &&
-      savedPipBounds.width >= minSize.width &&
-      savedPipBounds.height >= minSize.height &&
-      savedPipBounds.width <= 700.0 &&
-      savedPipBounds.width <= workArea.width * 0.55 &&
-      savedPipBounds.height <= workArea.height * 0.55) {
-    // 具有合法的上次记忆尺寸：根据当前视频的横纵比调整高度
-    final candidateWidth = math.min(savedPipBounds.width, workArea.width);
-    final candidateHeight = candidateWidth / aspectRatio;
-    if (candidateHeight <= workArea.height) {
-      width = math.max(candidateWidth, minSize.width);
-      height = math.max(candidateHeight, minSize.height);
-    } else {
-      height = math.min(savedPipBounds.height, workArea.height);
-      width = math.max(height * aspectRatio, minSize.width);
-    }
+  if (restore) {
+    final preferredWidth = aspectRatio >= 1
+        ? saved.width
+        : saved.height * aspectRatio;
+    width = preferredWidth.clamp(
+      minSize.width,
+      math.max(
+        minSize.width,
+        math.min(workArea.width, workArea.height * aspectRatio),
+      ),
+    );
+    height = width / aspectRatio;
   } else {
-    // 默认初始尺寸，受工作区与最小尺寸约束
     width = math.max(math.min(targetSize.width, workArea.width), minSize.width);
     height = math.max(math.min(targetSize.height, workArea.height), minSize.height);
   }
@@ -97,13 +114,13 @@ Rect calcPipBounds({
   // 坐标计算：优先保留 savedPipBounds 的位置，若未保存或已不在工作区内，则置于工作区右下角
   const double margin = 24.0;
   final double x, y;
-  if (savedPipBounds != null &&
-      savedPipBounds.left >= workArea.left - margin &&
-      savedPipBounds.top >= workArea.top - margin &&
-      savedPipBounds.right <= workArea.right + margin &&
-      savedPipBounds.bottom <= workArea.bottom + margin) {
-    x = savedPipBounds.left.clamp(workArea.left, math.max(workArea.left, workArea.right - width));
-    y = savedPipBounds.top.clamp(workArea.top, math.max(workArea.top, workArea.bottom - height));
+  if (restore &&
+      saved.left >= workArea.left - margin &&
+      saved.top >= workArea.top - margin &&
+      saved.right <= workArea.right + margin &&
+      saved.bottom <= workArea.bottom + margin) {
+    x = saved.left.clamp(workArea.left, math.max(workArea.left, workArea.right - width));
+    y = saved.top.clamp(workArea.top, math.max(workArea.top, workArea.bottom - height));
   } else {
     x = math.max(workArea.left, workArea.right - width - margin);
     y = math.max(workArea.top, workArea.bottom - height - margin);

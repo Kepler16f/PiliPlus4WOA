@@ -38,14 +38,13 @@ import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart'
     show calcWindowBounds, currentWorkArea;
-import 'package:PiliPlus/utils/desktop/window_bounds.dart' show calcPipBounds;
+import 'package:PiliPlus/utils/desktop/window_bounds.dart' show calcPipBounds, windowsPipSizes;
 import 'package:PiliPlus/utils/desktop/memory_pressure_monitor.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/box_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
-import 'package:PiliPlus/utils/extension/native_geometry_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -239,53 +238,6 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   // 让竖屏视频退出、再进横屏视频时，PiP 窗口按新比例就地调整而不是弹回默认尺寸。
   static nativeapi.Rectangle? _lastPipBounds;
 
-  nativeapi.Rectangle _adjustPipBounds(
-    nativeapi.Rectangle lastRect,
-    nativeapi.Size size,
-    double aspectRatio,
-  ) {
-    final lastSize = lastRect.size;
-    final lastOrientation = lastSize.orientation;
-    final orientation = size.orientation;
-
-    if (lastOrientation != orientation) {
-      final double width, height;
-      switch (orientation) {
-        case .portrait:
-          if (lastSize.width > size.height) {
-            height = min(
-              lastSize.width,
-              _lastWindowBounds?.size.height ?? size.height,
-            );
-            width = height * aspectRatio;
-          } else {
-            height = size.height;
-            width = size.width;
-          }
-        case .landscape:
-          if (lastSize.height > size.width) {
-            width = lastSize.height;
-            height = width / aspectRatio;
-          } else {
-            height = size.height;
-            width = size.width;
-          }
-      }
-      return _lastPipBounds = nativeapi.Rectangle(
-        x: lastRect.x,
-        y: lastRect.y,
-        width: width,
-        height: height,
-      );
-    }
-    return _lastPipBounds = nativeapi.Rectangle(
-      x: lastRect.x,
-      y: lastRect.y,
-      width: lastSize.width,
-      height: lastSize.width / aspectRatio,
-    );
-  }
-
   bool updatePipBounds(nativeapi.Window window) {
     if (isDesktopPip && !_pipTransitioning) {
       _lastPipBounds = window.bounds;
@@ -358,48 +310,27 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       }
       _lastWindowBounds = window.bounds;
 
-      const shortSide = 280.0;
-      const minShortSide = 160.0;
-      final nativeapi.Size size;
-      final nativeapi.Size minimumSize;
       final state = videoPlayerController!.state;
-      int width = state.width;
-      int height = state.height;
-      if (width == 0) {
-        width = this.width ?? 16;
-      }
-      if (height == 0) {
-        height = this.height ?? 9;
-      }
-      final aspectRatio = width / height;
-      if (height > width) {
-        size = nativeapi.Size(
-          width: shortSide,
-          height: shortSide / aspectRatio,
-        );
-        minimumSize = nativeapi.Size(
-          width: minShortSide,
-          height: minShortSide / aspectRatio,
-        );
-      } else {
-        size = nativeapi.Size(
-          width: shortSide * aspectRatio,
-          height: shortSide,
-        );
-        minimumSize = nativeapi.Size(
-          width: minShortSide * aspectRatio,
-          height: minShortSide,
-        );
-      }
-
-      window.minimumSize = minimumSize;
+      final width = state.width > 0 ? state.width : this.width ?? 0;
+      final height = state.height > 0 ? state.height : this.height ?? 0;
+      final aspectRatio = width > 0 && height > 0 ? width / height : 16 / 9;
+      final workArea = currentWorkArea ?? const Rect.fromLTWH(0, 0, 1920, 1080);
+      final unit = aspectRatio >= 1
+          ? Size(aspectRatio, 1)
+          : Size(1, 1 / aspectRatio);
+      final sizes = Platform.isWindows
+          ? windowsPipSizes(workArea, aspectRatio)
+          : (target: unit * 280, minimum: unit * 160);
+      window.minimumSize = nativeapi.Size(
+        width: sizes.minimum.width,
+        height: sizes.minimum.height,
+      );
       setAlwaysOnTop(true, window: window);
 
-      final workArea = currentWorkArea ?? const Rect.fromLTWH(0, 0, 1920, 1080);
       final lastPip = _lastPipBounds;
       final pipRect = calcPipBounds(
-        targetSize: Size(size.width, size.height),
-        minSize: Size(minimumSize.width, minimumSize.height),
+        targetSize: sizes.target,
+        minSize: sizes.minimum,
         aspectRatio: aspectRatio,
         workArea: workArea,
         savedPipBounds: lastPip != null

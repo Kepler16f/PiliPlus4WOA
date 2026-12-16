@@ -93,6 +93,48 @@ void main() {
     });
   });
 
+  group('Windows PiP', () {
+    Rect pip(Rect area, double ratio, [Rect? saved]) {
+      final sizes = windowsPipSizes(area, ratio);
+      return calcPipBounds(
+        targetSize: sizes.target,
+        minSize: sizes.minimum,
+        aspectRatio: ratio,
+        workArea: area,
+        savedPipBounds: saved,
+      );
+    }
+
+    const desktop = Rect.fromLTWH(0, 0, 1920, 1080);
+    test('starts larger and scales on larger displays', () {
+      expect(pip(desktop, 16 / 9).size, const Size(640, 360));
+      const large = Rect.fromLTWH(-2560, 0, 2560, 1440);
+      final bounds = pip(large, 16 / 9);
+      expect(bounds.height, 480);
+      expect(bounds.right, -24);
+      expect(pip(large, 16 / 9, bounds), bounds);
+    });
+
+    test('keeps a manually enlarged window over 700 logical pixels', () {
+      const saved = Rect.fromLTWH(20, 30, 800, 450);
+      expect(pip(desktop, 16 / 9, saved), saved);
+    });
+
+    test('portrait to landscape does not inherit the narrow edge', () {
+      final portrait = pip(desktop, 9 / 16);
+      expect(portrait.height, 540);
+      expect(pip(desktop, 16 / 9, portrait).size, const Size(640, 360));
+    });
+
+    test('small work areas and ultrawide videos keep their ratio', () {
+      const area = Rect.fromLTWH(0, 0, 480, 320);
+      final bounds = pip(area, 4);
+      expect(bounds.size, const Size(480, 120));
+      expect(bounds.left, 0);
+      expect(bounds.bottom, lessThanOrEqualTo(area.bottom));
+    });
+  });
+
   group('calcPipBounds', () {
     const workArea = Rect.fromLTWH(0, 0, 1920, 1080);
     const targetSize = Size(497.7, 280.0);
