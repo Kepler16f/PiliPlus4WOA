@@ -276,3 +276,14 @@ try {
 } catch {
     throw "patch_cnativeapi.ps1 failed: $_"
 }
+
+# WOA 修改版：修复 flutter_inappwebview_windows 进程退出时在 DLL_PROCESS_DETACH
+# 阶段释放静态 DirectComposition / WinRT 对象触发 dcomp.dll 0xe0464645 闪退的问题。
+try {
+    & "$env:GITHUB_WORKSPACE/lib/scripts/patch_inappwebview_windows.ps1"
+    if ($LASTEXITCODE -ne 0) {
+        throw "exit code $LASTEXITCODE"
+    }
+} catch {
+    throw "patch_inappwebview_windows.ps1 failed: $_"
+}
