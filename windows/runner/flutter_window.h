@@ -6,7 +6,6 @@
 
 #include <memory>
 
-#include "smtc_controller.h"
 #include "win32_window.h"
 
 #include <flutter/method_channel.h>
@@ -39,7 +38,6 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_sync_channel_;
-  piliplus::SmtcController smtc_controller_;
   bool playback_keepalive_ = false;
   bool keepalive_timer_active_ = false;
 };

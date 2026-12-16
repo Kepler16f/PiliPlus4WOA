@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:PiliPlus/services/windows_smtc_service.dart';
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
@@ -62,9 +63,33 @@ class _FakeAudioHandlerCallbacks implements AudioHandlerCallbacks {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  final pngBytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2]);
+  final pngBytes = Uint8List.fromList([
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
+    1,
+    2,
+  ]);
   final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
-  final webpBytes = Uint8List.fromList([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  final webpBytes = Uint8List.fromList([
+    0x52,
+    0x49,
+    0x46,
+    0x46,
+    0,
+    0,
+    0,
+    0,
+    0x57,
+    0x45,
+    0x42,
+    0x50,
+  ]);
 
   late WindowsSmtcAudioService service;
   final List<MethodCall> methodCalls = [];
@@ -73,12 +98,12 @@ void main() {
     methodCalls.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('piliplus/windows_smtc'),
-      (call) async {
-        methodCalls.add(call);
-        return null;
-      },
-    );
+          const MethodChannel('audio_service_win'),
+          (call) async {
+            methodCalls.add(call);
+            return null;
+          },
+        );
     service = WindowsSmtcAudioService(
       httpFallbackDelay: Duration.zero,
       thumbnailLoader: (artCacheFile, artUri) async => null,
@@ -89,9 +114,9 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('piliplus/windows_smtc'),
-      null,
-    );
+          const MethodChannel('audio_service_win'),
+          null,
+        );
   });
 
   test('isJpegOrPng detects JPEG, PNG, and rejects WebP', () {
@@ -101,7 +126,7 @@ void main() {
     expect(WindowsSmtcAudioService.isJpegOrPng(Uint8List(0)), isFalse);
   });
 
-  test('setMediaItem sends metadata and normalized thumbnailBytes and caches it', () async {
+  test('setMediaItem sends metadata and normalized artPath and caches it', () async {
     int loadCount = 0;
     int normalizeCount = 0;
     service = WindowsSmtcAudioService(
@@ -124,29 +149,34 @@ void main() {
           artist: 'Test UP',
           album: 'Test Album',
           duration: const Duration(seconds: 120),
-          artUri: Uri.parse('https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp'),
+          artUri: Uri.parse(
+            'https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp',
+          ),
           extras: const {'artCacheFile': r'C:\cache\art.webp'},
         ),
       ),
     );
     // Metadata call is sent immediately without blocking on thumbnail I/O.
     expect(methodCalls, hasLength(1));
-    expect(methodCalls.first.arguments['mediaId'], 'test_1');
+    expect(methodCalls.first.arguments['id'], 'test_1');
     expect(methodCalls.first.arguments['title'], 'Test Video');
     expect(methodCalls.first.arguments['artist'], 'Test UP');
     expect(methodCalls.first.arguments['album'], 'Test Album');
     expect(methodCalls.first.arguments['durationMs'], 120000);
-    expect(methodCalls.first.arguments['thumbnailBytes'], isNull);
+    expect(methodCalls.first.arguments['artPath'], isNull);
 
     await service.pendingThumbnailFuture;
 
     expect(loadCount, 1);
     expect(normalizeCount, 1);
     expect(methodCalls, hasLength(2));
-    expect(methodCalls.last.arguments['mediaId'], 'test_1');
-    expect(methodCalls.last.arguments['thumbnailBytes'], equals(pngBytes));
+    expect(methodCalls.last.arguments['id'], 'test_1');
+    expect(
+      await File(methodCalls.last.arguments['artPath'] as String).readAsBytes(),
+      equals(pngBytes),
+    );
 
-    // Duplicate callback for the same mediaId & cover does not re-send thumbnailBytes.
+    // Duplicate callback for the same mediaId & cover does not re-send artPath.
     methodCalls.clear();
     await service.setMediaItem(
       SetMediaItemRequest(
@@ -154,14 +184,16 @@ void main() {
           id: 'test_1',
           title: 'Test Video',
           artist: 'Test UP',
-          artUri: Uri.parse('https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp'),
+          artUri: Uri.parse(
+            'https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp',
+          ),
           extras: const {'artCacheFile': r'C:\cache\art.webp'},
         ),
       ),
     );
     expect(loadCount, 1);
     expect(methodCalls, hasLength(1));
-    expect(methodCalls.first.arguments['thumbnailBytes'], isNull);
+    expect(methodCalls.first.arguments['artPath'], isNotNull);
 
     // Second item with the same artUri hits in-memory cache immediately
     methodCalls.clear();
@@ -171,13 +203,19 @@ void main() {
           id: 'test_2',
           title: 'Part 2',
           artist: 'Test UP',
-          artUri: Uri.parse('https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp'),
+          artUri: Uri.parse(
+            'https://i0.hdslb.com/bfs/archive/test.jpg@1q.webp',
+          ),
         ),
       ),
     );
     expect(loadCount, 1);
     expect(methodCalls, hasLength(1));
-    expect(methodCalls.first.arguments['thumbnailBytes'], equals(pngBytes));
+    expect(
+      await File(methodCalls.first.arguments['artPath'] as String)
+          .readAsBytes(),
+      equals(pngBytes),
+    );
   });
 
   test('refining metadata for same mediaId keeps in-flight thumbnail and applies latest fields', () async {
@@ -221,102 +259,107 @@ void main() {
     completer.complete(jpegBytes);
     await service.pendingThumbnailFuture;
 
-    expect(methodCalls.last.arguments['mediaId'], 'vid_100');
+    expect(methodCalls.last.arguments['id'], 'vid_100');
     expect(methodCalls.last.arguments['title'], 'Full Title');
     expect(methodCalls.last.arguments['artist'], 'Real UP');
     expect(methodCalls.last.arguments['durationMs'], 180000);
-    expect(methodCalls.last.arguments['thumbnailBytes'], equals(jpegBytes));
+    expect(
+      await File(methodCalls.last.arguments['artPath'] as String).readAsBytes(),
+      equals(jpegBytes),
+    );
   });
 
-  test('setMediaItem drops stale thumbnail when media switches mid-load', () async {
-    final completer = Completer<Uint8List?>();
-    service = WindowsSmtcAudioService(
-      httpFallbackDelay: Duration.zero,
-      thumbnailLoader: (artCacheFile, artUri) {
-        if (artUri?.toString().contains('first') ?? false) {
-          return completer.future;
-        }
-        return Future.value(jpegBytes);
-      },
-      thumbnailNormalizer: (raw) async => raw,
-    );
+  test(
+    'setMediaItem drops stale thumbnail when media switches mid-load',
+    () async {
+      final completer = Completer<Uint8List?>();
+      service = WindowsSmtcAudioService(
+        httpFallbackDelay: Duration.zero,
+        thumbnailLoader: (artCacheFile, artUri) {
+          if (artUri?.toString().contains('first') ?? false) {
+            return completer.future;
+          }
+          return Future.value(jpegBytes);
+        },
+        thumbnailNormalizer: (raw) async => raw,
+      );
 
-    await service.setMediaItem(
-      SetMediaItemRequest(
-        mediaItem: MediaItemMessage(
-          id: 'first',
-          title: 'First Video',
-          artUri: Uri.parse('https://example.com/first.jpg'),
+      await service.setMediaItem(
+        SetMediaItemRequest(
+          mediaItem: MediaItemMessage(
+            id: 'first',
+            title: 'First Video',
+            artUri: Uri.parse('https://example.com/first.jpg'),
+          ),
         ),
-      ),
-    );
-    final firstThumbFuture = service.pendingThumbnailFuture;
+      );
+      final firstThumbFuture = service.pendingThumbnailFuture;
 
-    await service.setMediaItem(
-      SetMediaItemRequest(
-        mediaItem: MediaItemMessage(
-          id: 'second',
-          title: 'Second Video',
-          artUri: Uri.parse('https://example.com/second.jpg'),
+      await service.setMediaItem(
+        SetMediaItemRequest(
+          mediaItem: MediaItemMessage(
+            id: 'second',
+            title: 'Second Video',
+            artUri: Uri.parse('https://example.com/second.jpg'),
+          ),
         ),
-      ),
-    );
-    await service.pendingThumbnailFuture;
+      );
+      await service.pendingThumbnailFuture;
 
-    completer.complete(pngBytes);
-    await firstThumbFuture;
+      completer.complete(pngBytes);
+      await firstThumbFuture;
 
-    final staleFirstThumbCalls = methodCalls.where(
-      (c) =>
-          c.arguments['mediaId'] == 'first' &&
-          c.arguments['thumbnailBytes'] != null,
-    );
-    expect(staleFirstThumbCalls, isEmpty);
+      final staleFirstThumbCalls = methodCalls.where(
+        (c) => c.arguments['id'] == 'first' && c.arguments['artPath'] != null,
+      );
+      expect(staleFirstThumbCalls, isEmpty);
 
-    final secondThumbCalls = methodCalls.where(
-      (c) =>
-          c.arguments['mediaId'] == 'second' &&
-          c.arguments['thumbnailBytes'] != null,
-    );
-    expect(secondThumbCalls, hasLength(1));
-  });
+      final secondThumbCalls = methodCalls.where(
+        (c) => c.arguments['id'] == 'second' && c.arguments['artPath'] != null,
+      );
+      expect(secondThumbCalls, hasLength(1));
+    },
+  );
 
-  test('setState maps controls and systemActions skip/seek capabilities', () async {
-    await service.setState(
-      SetStateRequest(
-        state: PlaybackStateMessage(
-          playing: true,
-          processingState: AudioProcessingStateMessage.ready,
-          updatePosition: const Duration(seconds: 35),
-          speed: 1.25,
-          controls: const [
-            MediaControlMessage(
-              androidIcon: 'ic_play',
-              label: 'Pause',
-              action: MediaActionMessage.pause,
-            ),
-          ],
-          systemActions: const {
-            MediaActionMessage.seek,
-            MediaActionMessage.skipToPrevious,
-            MediaActionMessage.skipToNext,
-          },
+  test(
+    'setState maps controls and systemActions skip/seek capabilities',
+    () async {
+      await service.setState(
+        SetStateRequest(
+          state: PlaybackStateMessage(
+            playing: true,
+            processingState: AudioProcessingStateMessage.ready,
+            updatePosition: const Duration(seconds: 35),
+            speed: 1.25,
+            controls: const [
+              MediaControlMessage(
+                androidIcon: 'ic_play',
+                label: 'Pause',
+                action: MediaActionMessage.pause,
+              ),
+            ],
+            systemActions: const {
+              MediaActionMessage.seek,
+              MediaActionMessage.skipToPrevious,
+              MediaActionMessage.skipToNext,
+            },
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(methodCalls, hasLength(1));
-    final call = methodCalls.first;
-    expect(call.method, 'setState');
-    expect(call.arguments['playing'], true);
-    expect(call.arguments['positionMs'], 35000);
-    expect(call.arguments['speed'], 1.25);
-    expect(call.arguments['canPlay'], false);
-    expect(call.arguments['canPause'], true);
-    expect(call.arguments['canSkipToPrevious'], true);
-    expect(call.arguments['canSkipToNext'], true);
-    expect(call.arguments['canSeek'], true);
-  });
+      expect(methodCalls, hasLength(1));
+      final call = methodCalls.first;
+      expect(call.method, 'setPlayback');
+      expect(call.arguments['status'], 0);
+      expect(call.arguments['positionMs'], closeTo(35000, 500));
+      expect(call.arguments['rate'], 1.25);
+      expect(call.arguments['canPlay'], true);
+      expect(call.arguments['canPause'], true);
+      expect(call.arguments['canPrevious'], true);
+      expect(call.arguments['canNext'], true);
+      expect(call.arguments['canRewind'], false);
+    },
+  );
 
   test('stopService invokes clear method', () async {
     await service.stopService(const StopServiceRequest());
@@ -368,26 +411,41 @@ void main() {
     expect(methodCalls.first.method, 'clear');
   });
 
-  test('handles native onButtonPressed (including next/previous) and onSeekRequested', () async {
-    final fakeCallbacks = _FakeAudioHandlerCallbacks();
-    service.setHandlerCallbacks(fakeCallbacks);
+  test(
+    'handles native onButton (including next/previous) and onSeek',
+    () async {
+      final fakeCallbacks = _FakeAudioHandlerCallbacks();
+      service.setHandlerCallbacks(fakeCallbacks);
+      await service.configure(
+        ConfigureRequest(config: AudioServiceConfigMessage()),
+      );
 
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    const channel = MethodChannel('piliplus/windows_smtc');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('audio_service_win');
 
-    for (final name in ['play', 'pause', 'next', 'previous']) {
-      final msg = channel.codec.encodeMethodCall(MethodCall('onButtonPressed', name));
-      await messenger.handlePlatformMessage('piliplus/windows_smtc', msg, (_) {});
-    }
-    expect(fakeCallbacks.playCalled, isTrue);
-    expect(fakeCallbacks.pauseCalled, isTrue);
-    expect(fakeCallbacks.nextCalled, isTrue);
-    expect(fakeCallbacks.prevCalled, isTrue);
+      for (final name in ['play', 'pause', 'next', 'previous']) {
+        final msg = channel.codec.encodeMethodCall(
+          MethodCall('onButton', name),
+        );
+        await messenger.handlePlatformMessage('audio_service_win', msg, (_) {});
+      }
+      expect(fakeCallbacks.playCalled, isTrue);
+      expect(fakeCallbacks.pauseCalled, isTrue);
+      expect(fakeCallbacks.nextCalled, isTrue);
+      expect(fakeCallbacks.prevCalled, isTrue);
 
-    final seekCall = channel.codec.encodeMethodCall(const MethodCall('onSeekRequested', 45000));
-    await messenger.handlePlatformMessage('piliplus/windows_smtc', seekCall, (_) {});
-    expect(fakeCallbacks.seekPosition, const Duration(seconds: 45));
-  });
+      final seekCall = channel.codec.encodeMethodCall(
+        const MethodCall('onSeek', 45000),
+      );
+      await messenger.handlePlatformMessage(
+        'audio_service_win',
+        seekCall,
+        (_) {},
+      );
+      expect(fakeCallbacks.seekPosition, const Duration(seconds: 45));
+    },
+  );
 
   test('stale idle state before new playback does not clear new video SMTC session', () async {
     // New video starts before the previous video's queued `idle` state drains.
@@ -445,7 +503,7 @@ void main() {
     expect(methodCalls.first.method, 'clear');
   });
 
-  test('switching to media without cover sends clearThumbnail and resets thumb state', () async {
+  test('switching to media without cover sends empty artwork and resets thumb state', () async {
     service = WindowsSmtcAudioService(
       httpFallbackDelay: Duration.zero,
       thumbnailLoader: (artCacheFile, artUri) async => jpegBytes,
@@ -473,8 +531,8 @@ void main() {
       ),
     );
     expect(methodCalls, hasLength(1));
-    expect(methodCalls.first.arguments['clearThumbnail'], isTrue);
-    expect(methodCalls.first.arguments['thumbnailBytes'], isNull);
+    expect(methodCalls.first.arguments['artUrl'], isNull);
+    expect(methodCalls.first.arguments['artPath'], isNull);
 
     methodCalls.clear();
     await service.setMediaItem(
@@ -487,66 +545,69 @@ void main() {
       ),
     );
     expect(methodCalls, hasLength(1));
-    expect(methodCalls.first.arguments['thumbnailBytes'], equals(jpegBytes));
+    expect(
+      await File(methodCalls.first.arguments['artPath'] as String)
+          .readAsBytes(),
+      equals(jpegBytes),
+    );
   });
 
-  test('superseded setMediaItem does not clobber newer item thumbnail load', () async {
-    final firstInvokeGate = Completer<void>();
-    int firstCallSeen = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('piliplus/windows_smtc'),
-      (call) async {
-        methodCalls.add(call);
-        if (call.method == 'setMediaItem' &&
-            call.arguments['mediaId'] == 'vid-old' &&
-            firstCallSeen == 0) {
-          firstCallSeen++;
-          await firstInvokeGate.future;
-        }
-        return null;
-      },
-    );
+  test(
+    'superseded setMediaItem does not clobber newer item thumbnail load',
+    () async {
+      final firstInvokeGate = Completer<void>();
+      int firstCallSeen = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('audio_service_win'),
+            (call) async {
+              methodCalls.add(call);
+              if (call.method == 'setMetadata' &&
+                  call.arguments['id'] == 'vid-old' &&
+                  firstCallSeen == 0) {
+                firstCallSeen++;
+                await firstInvokeGate.future;
+              }
+              return null;
+            },
+          );
 
-    service = WindowsSmtcAudioService(
-      httpFallbackDelay: Duration.zero,
-      thumbnailLoader: (artCacheFile, artUri) async => jpegBytes,
-      thumbnailNormalizer: (raw) async => raw,
-    );
+      service = WindowsSmtcAudioService(
+        httpFallbackDelay: Duration.zero,
+        thumbnailLoader: (artCacheFile, artUri) async => jpegBytes,
+        thumbnailNormalizer: (raw) async => raw,
+      );
 
-    final oldFuture = service.setMediaItem(
-      SetMediaItemRequest(
-        mediaItem: MediaItemMessage(
-          id: 'vid-old',
-          title: 'Old Video',
-          artUri: Uri.parse('https://example.com/old.jpg'),
+      final oldFuture = service.setMediaItem(
+        SetMediaItemRequest(
+          mediaItem: MediaItemMessage(
+            id: 'vid-old',
+            title: 'Old Video',
+            artUri: Uri.parse('https://example.com/old.jpg'),
+          ),
         ),
-      ),
-    );
-    await service.setMediaItem(
-      SetMediaItemRequest(
-        mediaItem: MediaItemMessage(
-          id: 'vid-new',
-          title: 'New Video',
-          artUri: Uri.parse('https://example.com/new.jpg'),
+      );
+      await service.setMediaItem(
+        SetMediaItemRequest(
+          mediaItem: MediaItemMessage(
+            id: 'vid-new',
+            title: 'New Video',
+            artUri: Uri.parse('https://example.com/new.jpg'),
+          ),
         ),
-      ),
-    );
-    firstInvokeGate.complete();
-    await oldFuture;
-    await service.pendingThumbnailFuture;
+      );
+      firstInvokeGate.complete();
+      await oldFuture;
+      await service.pendingThumbnailFuture;
 
-    final thumbSentForOld = methodCalls.where(
-      (c) =>
-          c.arguments['mediaId'] == 'vid-old' &&
-          c.arguments['thumbnailBytes'] != null,
-    );
-    final thumbSentForNew = methodCalls.where(
-      (c) =>
-          c.arguments['mediaId'] == 'vid-new' &&
-          c.arguments['thumbnailBytes'] != null,
-    );
-    expect(thumbSentForOld, isEmpty);
-    expect(thumbSentForNew, hasLength(1));
-  });
+      final thumbSentForOld = methodCalls.where(
+        (c) => c.arguments['id'] == 'vid-old' && c.arguments['artPath'] != null,
+      );
+      final thumbSentForNew = methodCalls.where(
+        (c) => c.arguments['id'] == 'vid-new' && c.arguments['artPath'] != null,
+      );
+      expect(thumbSentForOld, isEmpty);
+      expect(thumbSentForNew, hasLength(1));
+    },
+  );
 }

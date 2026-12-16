@@ -62,10 +62,6 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
-  // Initialize SMTC controller
-  smtc_controller_.Initialize(GetHandle(),
-                              flutter_controller_->engine()->messenger());
-
   // flutter_controller_->engine()->SetNextFrameCallback([&]() {
   //   this->Show();
   // });
@@ -103,7 +99,6 @@ void FlutterWindow::OnDestroy() {
     window_sync_channel_->SetMethodCallHandler(nullptr);
     window_sync_channel_ = nullptr;
   }
-  smtc_controller_.Dispose();
 
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -127,10 +122,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
-    case piliplus::WM_APP_SMTC_EVENT:
-      smtc_controller_.ProcessQueuedEvents();
-      return 0;
-
     case WM_TIMER:
       if (wparam == kPlaybackKeepAliveTimerId) {
         if (!playback_keepalive_ || !flutter_controller_ ||

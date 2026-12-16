@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io' show File, HttpClient;
+import 'dart:io' show Directory, File, FileSystemException, HttpClient;
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' as ui;
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:audio_service_win/audio_service_win.dart';
 
 typedef ThumbnailLoader = Future<Uint8List?> Function(
   String? artCacheFile,
@@ -14,17 +14,14 @@ typedef ThumbnailLoader = Future<Uint8List?> Function(
 typedef ThumbnailNormalizer = Future<Uint8List?> Function(Uint8List rawBytes);
 
 /// Windows 平台系统媒体传输控件（SMTC / Windows 控制中心）后端实现。
-class WindowsSmtcAudioService extends AudioServicePlatform {
+class WindowsSmtcAudioService extends AudioServiceWin {
   WindowsSmtcAudioService({
     this.thumbnailLoader,
     ThumbnailNormalizer? thumbnailNormalizer,
     this.httpFallbackDelay = Duration.zero,
   }) : _thumbnailNormalizer =
-            thumbnailNormalizer ?? defaultNormalizeThumbnailBytes {
-    _channel.setMethodCallHandler(_handleNativeMethodCall);
-  }
+           thumbnailNormalizer ?? defaultNormalizeThumbnailBytes;
 
-  static const MethodChannel _channel = MethodChannel('piliplus/windows_smtc');
   static const int _maxDirectImageBytes = 1500 * 1024;
   static const int _maxCachedThumbnails = 10;
 
@@ -32,19 +29,15 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
   final ThumbnailNormalizer _thumbnailNormalizer;
   final Duration httpFallbackDelay;
 
-  AudioHandlerCallbacks? _callbacks;
-  int _durationMs = 0;
   String? _currentMediaId;
   MediaItemMessage? _currentMediaItem;
   int _artworkRequestToken = 0;
   int _mediaRequestRevision = 0;
   bool _sessionActive = false;
   bool _sawNonIdleSinceMediaItem = false;
-  String? _lastSentThumbMediaId;
-  String? _lastSentThumbCacheKey;
   String? _inFlightThumbKey;
   Future<void>? _pendingThumbnailFuture;
-  final Map<String, Uint8List> _thumbnailCache = <String, Uint8List>{};
+  final Map<String, File> _thumbnailCache = {};
 
   @visibleForTesting
   Future<void>? get pendingThumbnailFuture => _pendingThumbnailFuture;
@@ -142,8 +135,9 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
           'user-agent',
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         );
-        final response =
-            await request.close().timeout(const Duration(seconds: 10));
+        final response = await request.close().timeout(
+          const Duration(seconds: 10),
+        );
         if (response.statusCode == 200) {
           final builder = BytesBuilder(copy: false);
           await for (final chunk in response) {
@@ -156,7 +150,9 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
         }
       } catch (e) {
         if (kDebugMode) {
-          debugPrint('WindowsSmtcAudioService http thumbnail fallback error: $e');
+          debugPrint(
+            'WindowsSmtcAudioService http thumbnail fallback error: $e',
+          );
         }
       } finally {
         client.close(force: true);
@@ -165,82 +161,30 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     return null;
   }
 
-  Future<dynamic> _handleNativeMethodCall(MethodCall call) async {
-    final callbacks = _callbacks;
-    if (callbacks == null) return;
-    switch (call.method) {
-      case 'onButtonPressed':
-        final button = call.arguments as String?;
-        switch (button) {
-          case 'play':
-            await callbacks.play(const PlayRequest());
-            break;
-          case 'pause':
-            await callbacks.pause(const PauseRequest());
-            break;
-          case 'stop':
-            await callbacks.stop(const StopRequest());
-            break;
-          case 'next':
-            await callbacks.skipToNext(const SkipToNextRequest());
-            break;
-          case 'previous':
-            await callbacks.skipToPrevious(const SkipToPreviousRequest());
-            break;
-          case 'fastForward':
-            await callbacks.fastForward(const FastForwardRequest());
-            break;
-          case 'rewind':
-            await callbacks.rewind(const RewindRequest());
-            break;
-        }
-        break;
-      case 'onSeekRequested':
-        final positionMs = call.arguments as int?;
-        if (positionMs != null) {
-          await callbacks.seek(
-            SeekRequest(position: Duration(milliseconds: positionMs)),
-          );
-        }
-        break;
+  // audio_service_win reads local artwork asynchronously. Keep a bounded
+  // cache of normalized images, with a unique path for every write.
+  static Future<void> _discard(File file) async {
+    try {
+      await file.delete();
+      await file.parent.delete();
+    } on FileSystemException {
+      // Windows can still hold a handle during a media transition.
     }
   }
 
-  @override
-  Future<void> configure(ConfigureRequest request) {
-    return SynchronousFuture(null);
-  }
-
-  @override
-  void setHandlerCallbacks(AudioHandlerCallbacks callbacks) {
-    _callbacks = callbacks;
-  }
-
-  void _cacheThumbnail(String key, Uint8List bytes) {
-    _thumbnailCache.remove(key);
-    _thumbnailCache[key] = bytes;
-    if (_thumbnailCache.length > _maxCachedThumbnails) {
-      _thumbnailCache.remove(_thumbnailCache.keys.first);
-    }
-  }
-
-  Map<String, dynamic> _buildMediaPayload(
-    MediaItemMessage item, {
-    Uint8List? thumbnailBytes,
-    bool clearThumbnail = false,
-  }) {
-    return <String, dynamic>{
-      'mediaId': item.id,
-      'title': item.title,
-      'artist': item.artist ?? '',
-      'album': item.album ?? '',
-      'durationMs': _durationMs,
-      'isLive': item.isLive ?? false,
-      if (clearThumbnail) 'clearThumbnail': true,
-      if (thumbnailBytes != null && thumbnailBytes.isNotEmpty)
-        'thumbnailBytes': thumbnailBytes,
-    };
-  }
+  Future<void> _publish(MediaItemMessage item, File? cover) =>
+      super.setMediaItem(
+        SetMediaItemRequest(
+          mediaItem: MediaItemMessage(
+            id: item.id,
+            title: item.title,
+            artist: item.artist,
+            album: item.album,
+            duration: item.duration,
+            artUri: cover?.uri,
+          ),
+        ),
+      );
 
   static String? _resolveArtCacheFile(MediaItemMessage item) {
     String? artCacheFile = item.extras?['artCacheFile'] as String?;
@@ -266,7 +210,6 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     final item = request.mediaItem;
     final mediaChanged = _currentMediaId != item.id;
     final rev = ++_mediaRequestRevision;
-    _durationMs = item.duration?.inMilliseconds ?? 0;
     _currentMediaId = item.id;
     _currentMediaItem = item;
     if (mediaChanged || !_sessionActive) {
@@ -278,50 +221,12 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     final cacheKey = _resolveThumbCacheKey(item, artCacheFile);
     final hasCacheKey = cacheKey != null && cacheKey.isNotEmpty;
 
-    if (mediaChanged ||
-        !hasCacheKey ||
-        cacheKey != _lastSentThumbCacheKey) {
-      _lastSentThumbMediaId = null;
-      _lastSentThumbCacheKey = null;
-    }
-
-    final cachedBytes = hasCacheKey ? _thumbnailCache[cacheKey] : null;
-    final alreadySentThumb =
-        hasCacheKey &&
-        _lastSentThumbMediaId == item.id &&
-        _lastSentThumbCacheKey == cacheKey;
-
-    final immediateThumbBytes =
-        (!alreadySentThumb && cachedBytes != null) ? cachedBytes : null;
-
-    try {
-      await _channel.invokeMethod(
-        'setMediaItem',
-        _buildMediaPayload(
-          item,
-          thumbnailBytes: immediateThumbBytes,
-          clearThumbnail: !hasCacheKey,
-        ),
-      );
-      if (_mediaRequestRevision != rev || _currentMediaId != item.id) {
-        return;
-      }
-      if (immediateThumbBytes != null) {
-        _lastSentThumbMediaId = item.id;
-        _lastSentThumbCacheKey = cacheKey;
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('WindowsSmtcAudioService setMediaItem error: $e');
-      }
-      return;
-    }
-
-    if (alreadySentThumb || cachedBytes != null || !hasCacheKey) {
-      if (mediaChanged || !hasCacheKey) {
-        _artworkRequestToken++;
-        _inFlightThumbKey = null;
-      }
+    final cached = _thumbnailCache[cacheKey];
+    await _publish(item, cached);
+    if (_mediaRequestRevision != rev || _currentMediaId != item.id) return;
+    if (cached != null || !hasCacheKey) {
+      _artworkRequestToken++;
+      _inFlightThumbKey = null;
       return;
     }
 
@@ -386,30 +291,32 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
         return;
       }
 
-      _cacheThumbnail(cacheKey, normalized);
-
-      final latestItem = _currentMediaItem;
+      final dir = await Directory.systemTemp.createTemp('piliplus-smtc-');
+      final file = File.fromUri(
+        dir.uri.resolve(normalized.first == 0xff ? 'cover.jpg' : 'cover.png'),
+      );
+      try {
+        await file.writeAsBytes(normalized);
+      } catch (_) {
+        await _discard(file);
+        rethrow;
+      }
+      final latest = _currentMediaItem;
       if (token != _artworkRequestToken ||
-          latestItem == null ||
-          latestItem.id != mediaId) {
+          latest == null ||
+          latest.id != mediaId ||
+          _resolveThumbCacheKey(latest, _resolveArtCacheFile(latest)) !=
+              cacheKey) {
+        await _discard(file);
         return;
       }
-      final latestCacheKey = _resolveThumbCacheKey(
-        latestItem,
-        _resolveArtCacheFile(latestItem),
-      );
-      if (latestCacheKey != cacheKey) {
-        return;
+      _thumbnailCache[cacheKey] = file;
+      if (_thumbnailCache.length > _maxCachedThumbnails) {
+        unawaited(
+          _discard(_thumbnailCache.remove(_thumbnailCache.keys.first)!),
+        );
       }
-
-      await _channel.invokeMethod(
-        'setMediaItem',
-        _buildMediaPayload(latestItem, thumbnailBytes: normalized),
-      );
-      if (token == _artworkRequestToken && _currentMediaId == mediaId) {
-        _lastSentThumbMediaId = mediaId;
-        _lastSentThumbCacheKey = cacheKey;
-      }
+      await _publish(latest, file);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('WindowsSmtcAudioService setThumbnail error: $e');
@@ -435,46 +342,38 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
       _sessionActive = true;
       _sawNonIdleSinceMediaItem = true;
     }
-    final canPlay =
-        state.controls.any((c) => c.action == MediaActionMessage.play);
-    final canPause =
-        state.controls.any((c) => c.action == MediaActionMessage.pause);
-    final canStop =
-        state.controls.any((c) => c.action == MediaActionMessage.stop);
-    final canFf =
-        state.controls.any((c) => c.action == MediaActionMessage.fastForward);
-    final canRewind =
-        state.controls.any((c) => c.action == MediaActionMessage.rewind);
-    final canNext =
-        state.controls.any((c) => c.action == MediaActionMessage.skipToNext) ||
-        state.systemActions.contains(MediaActionMessage.skipToNext);
-    final canPrev =
-        state.controls
-            .any((c) => c.action == MediaActionMessage.skipToPrevious) ||
-        state.systemActions.contains(MediaActionMessage.skipToPrevious);
-    final canSeek = state.systemActions.contains(MediaActionMessage.seek);
-
-    try {
-      await _channel.invokeMethod('setState', {
-        'playing': state.playing,
-        'processingState': state.processingState.index,
-        'positionMs': state.updatePosition.inMilliseconds,
-        'durationMs': _durationMs,
-        'speed': state.speed,
-        'canPlay': canPlay,
-        'canPause': canPause,
-        'canStop': canStop,
-        'canSeek': canSeek,
-        'canFastForward': canFf,
-        'canRewind': canRewind,
-        'canSkipToNext': canNext,
-        'canSkipToPrevious': canPrev,
-      });
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('WindowsSmtcAudioService setState error: $e');
+    if (state.processingState == AudioProcessingStateMessage.idle) return;
+    // Our handler reports skip availability through systemActions. The
+    // Windows plugin expects both actions in the controls list instead.
+    final controls = [...state.controls];
+    for (final action in [
+      MediaActionMessage.skipToPrevious,
+      MediaActionMessage.skipToNext,
+    ]) {
+      if (state.systemActions.contains(action) &&
+          !controls.any((c) => c.action == action)) {
+        controls.add(
+          MediaControlMessage(
+            androidIcon: '',
+            label: action.name,
+            action: action,
+          ),
+        );
       }
     }
+    await super.setState(
+      SetStateRequest(
+        state: PlaybackStateMessage(
+          processingState: state.processingState,
+          playing: state.playing,
+          controls: controls,
+          systemActions: state.systemActions,
+          updatePosition: state.updatePosition,
+          updateTime: state.updateTime,
+          speed: state.speed,
+        ),
+      ),
+    );
   }
 
   @override
@@ -486,37 +385,14 @@ class WindowsSmtcAudioService extends AudioServicePlatform {
     }
     _sessionActive = false;
     _sawNonIdleSinceMediaItem = false;
-    _durationMs = 0;
     _currentMediaId = null;
     _currentMediaItem = null;
-    _lastSentThumbMediaId = null;
-    _lastSentThumbCacheKey = null;
     _inFlightThumbKey = null;
     _mediaRequestRevision++;
     _artworkRequestToken++;
-    try {
-      await _channel.invokeMethod('clear');
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('WindowsSmtcAudioService stopService error: $e');
-      }
-    }
+    final files = _thumbnailCache.values.toList();
+    _thumbnailCache.clear();
+    await super.stopService(request);
+    await Future.wait(files.map(_discard));
   }
-
-  @override
-  Future<void> setQueue(SetQueueRequest request) => SynchronousFuture(null);
-
-  @override
-  Future<void> androidForceEnableMediaButtons(
-    AndroidForceEnableMediaButtonsRequest request,
-  ) =>
-      SynchronousFuture(null);
-
-  @override
-  Future<void> notifyChildrenChanged(NotifyChildrenChangedRequest request) =>
-      SynchronousFuture(null);
-
-  @override
-  Future<void> setAndroidPlaybackInfo(SetAndroidPlaybackInfoRequest request) =>
-      SynchronousFuture(null);
 }
