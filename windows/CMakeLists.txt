@@ -70,6 +70,9 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# C++/WinRT needs standard coroutines on VS 2026 (MSVC STL1011).
+target_compile_features(audio_service_win_plugin PRIVATE cxx_std_20)
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
