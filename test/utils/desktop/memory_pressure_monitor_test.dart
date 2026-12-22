@@ -211,7 +211,7 @@ void main() {
           configuredMaxBackBytes: 32 * mib,
           pressure: MemoryPressureLevel.elevated,
         ),
-        (maxBytes: 4 * mib, maxBackBytes: 2 * mib),
+        (maxBytes: 8 * mib, maxBackBytes: mib),
       );
       expect(
         MemoryPressureMonitor.capDemuxerBuffer(
@@ -227,7 +227,7 @@ void main() {
           configuredMaxBackBytes: 32 * mib,
           pressure: MemoryPressureLevel.critical,
         ),
-        (maxBytes: 2 * mib, maxBackBytes: 0),
+        (maxBytes: 4 * mib, maxBackBytes: 0),
       );
     });
   });

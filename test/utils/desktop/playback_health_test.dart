@@ -1,0 +1,71 @@
+import 'package:PiliPlus/utils/desktop/playback_health.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late PlaybackHealth health;
+  setUp(() => health = PlaybackHealth());
+
+  PlaybackFault? tick(
+    int i, {
+    int? sent,
+    int? shown,
+    double? audio,
+    bool visible = true,
+    bool silent = false,
+  }) => health.sample(
+    position: Duration(seconds: i * 2),
+    audio: silent ? null : audio ?? i.toDouble(),
+    frames: (submitted: sent ?? i, callbacks: i, presented: shown ?? i),
+    visible: visible,
+  );
+
+  test('advancing audio and stalled video require three missed intervals', () {
+    for (var i = 1; i < 4; i++) {
+      expect(tick(i, sent: 1, shown: 1), isNull);
+    }
+    expect(tick(4, sent: 1, shown: 1), PlaybackFault.video);
+  });
+  test('lost audio clock and frozen audio clock are detected', () {
+    for (final lost in [true, false]) {
+      health.reset();
+      tick(1);
+      tick(2, audio: 1, silent: lost);
+      tick(3, audio: 1, silent: lost);
+      expect(tick(4, audio: 1, silent: lost), PlaybackFault.audio);
+    }
+  });
+  test('hidden windows do not need video frames but still need audio', () {
+    for (var i = 1; i <= 9; i++) {
+      expect(tick(i, visible: false, sent: 1, shown: 1), isNull);
+    }
+    expect(tick(10, sent: 1, shown: 1), isNull);
+    for (var i = 11; i <= 12; i++) {
+      expect(tick(i, visible: false, audio: 10), isNull);
+    }
+    expect(tick(13, visible: false, audio: 10), PlaybackFault.audio);
+  });
+  test('presentation failure is separate from decoder failure', () {
+    tick(1);
+    expect(tick(2, shown: 1), isNull);
+    expect(tick(3, shown: 1), PlaybackFault.presentation);
+  });
+  test('silent sources, startup and pauses do not trigger recovery', () {
+    for (var i = 1; i < 20; i++) {
+      expect(tick(i, silent: true), isNull);
+      expect(tick(i, silent: true), isNull);
+    }
+  });
+  test('reset, backward seek and progress break a stall streak', () {
+    tick(1);
+    tick(2, sent: 1);
+    tick(3, sent: 1);
+    health.reset();
+    expect(tick(4, sent: 1), isNull);
+    expect(tick(5, sent: 1), isNull);
+    expect(tick(2, sent: 1), isNull);
+    expect(tick(3, sent: 2), isNull);
+    expect(tick(4, sent: 2), isNull);
+    expect(tick(5, sent: 2), isNull);
+    expect(tick(6, sent: 3), isNull);
+  });
+}

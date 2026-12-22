@@ -26,8 +26,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
-  static constexpr UINT_PTR kPlaybackKeepAliveTimerId = 1;
-  static constexpr UINT kPlaybackKeepAliveIntervalMs = 16;
+  static constexpr UINT_PTR kPlaybackKeepAliveTimerId = 0x504C;
+  // Texture marks drive normal playback. Only nudge a sleeping compositor.
+  static constexpr UINT kPlaybackKeepAliveIntervalMs = 250;
+  bool playback_timer_resolution_ = false;
 
   void UpdatePlaybackKeepAliveTimer();
 

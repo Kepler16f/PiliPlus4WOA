@@ -40,6 +40,8 @@ import 'package:PiliPlus/utils/desktop/calc_window_position.dart'
     show calcWindowBounds, currentWorkArea;
 import 'package:PiliPlus/utils/desktop/window_bounds.dart' show calcPipBounds, windowsPipSizes;
 import 'package:PiliPlus/utils/desktop/memory_pressure_monitor.dart';
+import 'package:PiliPlus/utils/desktop/playback_health.dart';
+import 'package:PiliPlus/utils/desktop/windows_playback_probe.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -58,6 +60,7 @@ import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show HapticFeedback, DeviceOrientation;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
@@ -739,6 +742,10 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   }) async {
     try {
       _processing = true;
+      _sourceEpoch++;
+      _repairing = false;
+      _lastAudioRepair = _lastVideoRepair = null;
+      _resetHealth();
       this.isLive = isLive;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -882,6 +889,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       opt['keep-open'] = 'yes';
       opt['force-window'] = 'no';
       opt['ao'] = 'wasapi';
+      opt['audio-buffer'] = '0.35';
       opt['audio-stream-silence'] = 'yes';
       opt['audio-exclusive'] = 'no';
       opt['audio-client-name'] = 'PiliPlus';
@@ -1144,32 +1152,101 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         message.contains('Error initializing device') ||
         message.contains('Could not open/initialize audio device') ||
         message.contains('Failed to initialize audio driver') ||
-        message.contains('Error decoding audio') ||
-        message.contains('decode_band_types: Input buffer exhausted');
+        message.contains('Received failure from audio thread');
   }
 
-  DateTime _lastAudioErrorRecoverAt = DateTime.fromMillisecondsSinceEpoch(0);
-  int _audioErrorRecoverCount = 0;
+  final _health = PlaybackHealth();
+  final _healthClock = Stopwatch()..start();
+  WindowsPlaybackProbe? _probe;
+  Timer? _healthTimer;
+  Duration? _lastAudioRepair;
+  Duration? _lastVideoRepair;
+  int _sourceEpoch = 0;
+  bool _repairing = false;
 
-  void _onAudioStreamError(String message) {
-    if (_playerCount == 0 || isRecovering.value || onlyPlayAudio.value) {
+  void _resetHealth() {
+    _health.reset();
+  }
+
+  void _checkPlayback(NativePlayer player) {
+    if (_playerCount == 0 || !identical(player, _videoPlayerController) ||
+        !player.state.playing || player.state.completed ||
+        isSeeking.value || isBuffering.value || _processing ||
+        _pipTransitioning || _reconnecting || _repairing) {
+      _resetHealth();
       return;
     }
-    final now = DateTime.now();
-    if (now.difference(_lastAudioErrorRecoverAt) < const Duration(seconds: 4)) {
+    final probe = _probe;
+    if (probe == null) return;
+    final sample = probe.poll();
+    if (!sample.sampled) {
+      _resetHealth();
       return;
     }
-    if (now.difference(_lastAudioErrorRecoverAt) >
-        const Duration(seconds: 20)) {
-      _audioErrorRecoverCount = 0;
-    }
-    _lastAudioErrorRecoverAt = now;
-    _audioErrorRecoverCount++;
-    Utils.reportError(
-      'audio error recovery #$_audioErrorRecoverCount: $message',
-      null,
+    final window = WindowController.instance.window;
+    final visible = !onlyPlayAudio.value && player.state.width > 0 &&
+        player.state.height > 0 && window != null &&
+        window.isVisible && !window.isMinimized;
+    final frames = visible ? probe.frames() : null;
+    final fault = _health.sample(
+      position: player.state.position,
+      audio: sample.pts,
+      frames: frames,
+      visible: visible,
     );
-    _reloadAudioOutput();
+    if (fault != null) {
+      unawaited(_repairPlayback(player, fault, 'clock=$sample frames=$frames'));
+    }
+  }
+
+  Future<void> _repairPlayback(
+    NativePlayer player,
+    PlaybackFault fault,
+    String reason,
+  ) async {
+    if (_playerCount == 0 || !identical(player, _videoPlayerController) ||
+        _repairing || _processing || isSeeking.value || _reconnecting ||
+        player.state.completed) {
+      return;
+    }
+    final audio = fault == PlaybackFault.audio;
+    final now = _healthClock.elapsed;
+    final last = audio ? _lastAudioRepair : _lastVideoRepair;
+    if (last != null && now - last < Duration(seconds: audio ? 8 : 25)) return;
+    if (audio) {
+      _lastAudioRepair = now;
+    } else {
+      _lastVideoRepair = now;
+    }
+    _repairing = true;
+    _resetHealth();
+    final epoch = _sourceEpoch;
+    try {
+      Utils.reportError(
+        'playback recovery: ${fault.name} pip=$isDesktopPip '
+        'pressure=${MemoryPressureMonitor.instance.level.name} $reason',
+        null,
+      );
+      if (audio) {
+        // A corrupt AAC packet is not a lost endpoint. Never deselect aid:
+        // it can be a separate EDL stream or feed a lavfi normalization graph.
+        await player.command(const ['ao-reload']).timeout(const Duration(seconds: 3));
+      } else if (fault == PlaybackFault.presentation) {
+        SchedulerBinding.instance.scheduleFrame();
+      } else if (isLive) {
+        await refreshPlayer();
+      } else {
+        // Re-prime the decoder without discarding the current URL or resuming
+        // a paused player. Use mpv's clock, not the rounded UI progress.
+        await player.seek(player.state.position);
+      }
+    } catch (error) {
+      if (epoch == _sourceEpoch && _playerCount > 0) {
+        Utils.reportError('playback recovery failed: ${fault.name} $error', null);
+      }
+    } finally {
+      if (epoch == _sourceEpoch) _repairing = false;
+    }
   }
 
   // 是否已有一次自动重连在进行中（防止重连风暴/重复重连）
@@ -1349,50 +1426,6 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     return raw == null ? null : int.tryParse(raw);
   }
 
-  /// 给 mpv 发一条命令（自愈用）。失败/播放器已释放时静默忽略。
-  ///
-  /// 与 [setProperty] 的分工：这里只用于**命令**（如 `audio-reload`），
-  /// 属性读写走 `_mpvProp` / [setProperty]。
-  void _mpvCommand(List<String> args) {
-    final player = _videoPlayerController;
-    if (player is! NativePlayer) return;
-    try {
-      unawaited(player.command(args));
-    } catch (_) {
-      // 播放器已释放等
-    }
-  }
-
-  /// 音频输出停摆时的最轻恢复：让 mpv 重建音频输出（AO）。
-  void _reloadAudioOutput() {
-    final player = _videoPlayerController;
-    if (player is NativePlayer) {
-      try {
-        final device = _mpvProp('audio-device');
-        player
-          ..setProperty(
-            'audio-device',
-            (device == null || device.isEmpty) ? 'auto' : device,
-          )
-          ..setProperty('aid', 'no');
-        _mpvCommand(const ['ao-reload']);
-      } catch (_) {}
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (_playerCount == 0) return;
-        try {
-          final device = _mpvProp('audio-device');
-          player
-            ..setProperty(
-              'audio-device',
-              (device == null || device.isEmpty) ? 'auto' : device,
-            )
-            ..setProperty('aid', 'auto');
-          _mpvCommand(const ['ao-reload']);
-        } catch (_) {}
-      });
-    }
-  }
-
   Future<void> _tryReconnect() async {
     if (_playerCount == 0) {
       _reconnecting = false;
@@ -1536,7 +1569,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           'hwdec-current=${hwdec.isEmpty ? '(empty = software)' : hwdec} '
           '-> ${isHardware ? 'HARDWARE decoding' : 'SOFTWARE decoding'} '
           'decoder-drops=${countOf('decoder-frame-drop-count')} '
-          'vo-drops=${countOf('vo-drop-frame-count')} '
+          'vo-drops=${countOf('frame-drop-count')} '
           'vo-delayed=${countOf('vo-delayed-frame-count')}',
           null,
         );
@@ -1552,6 +1585,13 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       ..removeListener(_onMemoryPressureChanged)
       ..addListener(_onMemoryPressureChanged);
     final stream = player.stream;
+    if (Platform.isWindows) {
+      _probe = WindowsPlaybackProbe(player);
+      _healthTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _checkPlayback(player),
+      );
+    }
     // mpv 日志转存到 crash log 的条数上限（每个播放器实例）。
     var mpvLogCount = 0;
     _subscriptions = [
@@ -1604,6 +1644,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
       /// playing
       stream.playing.listen((bool playing) {
+        _resetHealth();
         if (playing) {
           _stopWakeLockTimer();
           playerStatus.value = .playing;
@@ -1681,6 +1722,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         buffered.value = buffer.inSeconds;
       }),
       stream.buffering.listen((bool buffering) {
+        if (buffering) _resetHealth();
         isBuffering.value = buffering;
         _updatePlaybackState();
       }),
@@ -1692,8 +1734,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
             _scheduleReconnect();
             return;
           }
-          if (_isAudioError(logMsg)) {
-            _onAudioStreamError(logMsg);
+          if (Platform.isWindows && _isAudioError(logMsg)) {
+            unawaited(_repairPlayback(player, PlaybackFault.audio, logMsg));
             return;
           }
           if (logMsg.contains('EDL: Could not open source file')) {
@@ -1751,8 +1793,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           // 播放中途网络连接被重置（WSAECONNRESET），从当前进度自动重连续播，
           // 避免播放器卡死。10 秒节流防止频繁重连风暴。
           _scheduleReconnect();
-        } else if (_isAudioError(event)) {
-          _onAudioStreamError(event);
+        } else if (Platform.isWindows && _isAudioError(event)) {
+          unawaited(_repairPlayback(player, PlaybackFault.audio, event));
         } else if (event.startsWith('Could not open codec')) {
           SmartDialog.showToast('无法加载解码器, $event，可能会切换至软解');
         } else if (!onlyPlayAudio.value) {
@@ -1773,6 +1815,11 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
   /// 移除事件监听
   void _removeListeners() {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _probe?.dispose();
+    _probe = null;
+    _resetHealth();
     MemoryPressureMonitor.instance.listenable.removeListener(
       _onMemoryPressureChanged,
     );
@@ -1849,6 +1896,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
     danmakuController?.clear();
     try {
+      _resetHealth();
       await _videoPlayerController?.seek(position);
       _updatePlaybackState(position: position);
     } catch (e) {

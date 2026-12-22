@@ -54,6 +54,7 @@ class WindowController {
     if (!Platform.isWindows) return;
     // Win32 owns visibility. ShowWindowAsync can still report the old state
     // here when a tray restore races a continuing background playback.
+    if (playing) _bgTrimTimer?.cancel();
     if (_playbackKeepAlive == playing) return;
     _playbackKeepAlive = playing;
     try {
@@ -224,9 +225,7 @@ class WindowController {
   void _scheduleBackgroundTrim() {
     _bgTrimTimer?.cancel();
     final player = PlPlayerController.instance;
-    if (player != null &&
-        player.playerStatus.isPlaying &&
-        !_pausedForBackground) {
+    if (_playbackKeepAlive || (player?.playerStatus.isPlaying ?? false)) {
       return;
     }
     _bgTrimTimer = Timer(_kBgTrimDelay, () {
@@ -234,9 +233,7 @@ class WindowController {
       if (window == null) return;
       if (!window.isMinimized && window.isVisible) return;
       final currentPlayer = PlPlayerController.instance;
-      if (currentPlayer != null &&
-          currentPlayer.playerStatus.isPlaying &&
-          !_pausedForBackground) {
+      if (_playbackKeepAlive || (currentPlayer?.playerStatus.isPlaying ?? false)) {
         return;
       }
       currentPlayer?.trimPreviewBitmaps();

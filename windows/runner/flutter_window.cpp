@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <mmsystem.h>
 #include "touch_input_guard.h"
 
 #include "flutter/generated_plugin_registrant.h"
@@ -76,10 +77,18 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::UpdatePlaybackKeepAliveTimer() {
   const HWND hwnd = GetHandle();
+  // Keep media timers accurate even when minimized, independently of redraws.
+  if (playback_keepalive_ && !playback_timer_resolution_) {
+    playback_timer_resolution_ = ::timeBeginPeriod(1) == TIMERR_NOERROR;
+  } else if (!playback_keepalive_ && playback_timer_resolution_) {
+    ::timeEndPeriod(1);
+    playback_timer_resolution_ = false;
+  }
   const bool should_run = playback_keepalive_ && flutter_controller_ &&
                           hwnd && ::IsWindowVisible(hwnd) &&
                           !::IsIconic(hwnd);
   if (should_run && !keepalive_timer_active_) {
+    if (!IsDeferringChildResize()) flutter_controller_->ForceRedraw();
     if (::SetTimer(hwnd, kPlaybackKeepAliveTimerId,
                    kPlaybackKeepAliveIntervalMs, nullptr) != 0) {
       keepalive_timer_active_ = true;

@@ -1156,6 +1156,36 @@ if ($useDxgi -and -not $hasDeliveryPatch) {
         Remove-Item -LiteralPath $stage
     }
 }
+if ($useDxgi) {
+    # Keep the delivery patch reversible on cached and fresh checkouts.
+    $tracePath = Join-Path $videoDir 'render_trace.h'
+    if (!$states.ContainsKey($tracePath)) { $states[$tracePath] = Get-Normalized $tracePath }
+    $trace = $states[$tracePath]
+    if (!$trace.text.Contains('published_commit')) {
+        $hook = @"
+  std::atomic<long long> published_commit{0};
+  void tick() {
+    published_commit.store(commit, std::memory_order_relaxed);
+    // Keep disk I/O off the render worker unless diagnostics were requested.
+    static const bool tracing =
+        ::GetEnvironmentVariableW(L"PILIPLUS_RENDER_TRACE", nullptr, 0) > 0;
+    if (!tracing) return;
+"@
+        if (!$trace.text.Contains('  void tick() {')) { throw 'missing DXGI trace tick' }
+        $trace.text = $trace.text.Replace('  void tick() {', $hook.Replace("`r`n", "`n"))
+    }
+    if (!$states[$videoPath].text.Contains('PiliPlaybackCounter')) {
+        $exports = @"
+
+extern "C" __declspec(dllexport) long long PiliPlaybackCounter(int index) {
+  if (index == 0) return g_piliTrace.published_commit.load(std::memory_order_relaxed);
+  if (index == 1) return g_piliTrace.cb.load(std::memory_order_relaxed);
+  return g_piliTrace.advanced.load(std::memory_order_relaxed);
+}
+"@
+        $states[$videoPath].text += "`n" + $exports.Replace("`r`n", "`n") + "`n"
+    }
+}
 foreach ($path in $states.Keys) {
     if ((Get-Normalized $path).text -cne $states[$path].text) { Save-Normalized $path $states[$path] }
 }

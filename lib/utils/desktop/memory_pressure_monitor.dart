@@ -15,8 +15,6 @@ import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:win32/win32.dart'
     show
-        EmptyWorkingSet,
-        GetCurrentProcess,
         GlobalMemoryStatusEx,
         MEMORYSTATUSEX;
 
@@ -172,12 +170,12 @@ class MemoryPressureMonitor {
         );
       case MemoryPressureLevel.elevated:
         return (
-          maxBytes: min(configuredMaxBytes, 4 * _kMiB),
-          maxBackBytes: min(configuredMaxBackBytes, 2 * _kMiB),
+          maxBytes: min(configuredMaxBytes, 8 * _kMiB),
+          maxBackBytes: min(configuredMaxBackBytes, _kMiB),
         );
       case MemoryPressureLevel.critical:
         return (
-          maxBytes: min(configuredMaxBytes, 2 * _kMiB),
+          maxBytes: min(configuredMaxBytes, 4 * _kMiB),
           maxBackBytes: 0,
         );
     }
@@ -264,14 +262,11 @@ class MemoryPressureMonitor {
   }
 
   /// 仅在窗口最小化/隐藏到托盘且未播放视频时调用：
-  /// 清理离屏图像缓存并将休眠页交还系统备用列表，降低整机内存占压。
+  /// 只清理可重建缓存，避免恢复时播放器热页大量缺页。
   void trimBackgroundMemory() {
     if (!Platform.isWindows) return;
     PaintingBinding.instance.imageCache.clear();
     rootBundle.clear();
-    try {
-      EmptyWorkingSet(GetCurrentProcess());
-    } catch (_) {}
   }
 
   void dispose() {
