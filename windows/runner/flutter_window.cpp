@@ -48,6 +48,18 @@ bool FlutterWindow::OnCreate() {
           result->Success();
         } else if (call.method_name() == "endResizeBatch") {
           SetDeferChildResize(false);
+          UpdatePlaybackKeepAliveTimer();
+          if (flutter_controller_) {
+            flutter_controller_->ForceRedraw();
+          }
+          result->Success();
+        } else if (call.method_name() == "nudgeCompositor") {
+          SetDeferChildResize(false);
+          SyncChildContentSize();
+          UpdatePlaybackKeepAliveTimer();
+          if (flutter_controller_) {
+            flutter_controller_->ForceRedraw();
+          }
           result->Success();
         } else if (call.method_name() == "setPlaybackKeepAlive") {
           bool enabled = false;
@@ -120,12 +132,32 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  const bool affects_visibility =
+      message == WM_SIZE || message == WM_SHOWWINDOW ||
+      message == WM_WINDOWPOSCHANGED || message == WM_DISPLAYCHANGE ||
+      message == WM_POWERBROADCAST;
+  const bool display_or_power_resume =
+      message == WM_DISPLAYCHANGE ||
+      (message == WM_POWERBROADCAST &&
+       (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND));
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);
     if (result) {
+      if (affects_visibility) {
+        if (display_or_power_resume) {
+          SyncChildContentSize();
+        }
+        UpdatePlaybackKeepAliveTimer();
+        if (display_or_power_resume && flutter_controller_ &&
+            ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) &&
+            !IsDeferringChildResize()) {
+          flutter_controller_->ForceRedraw();
+        }
+      }
       return *result;
     }
   }
@@ -154,9 +186,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   const LRESULT result =
       Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-  if (message == WM_SIZE || message == WM_SHOWWINDOW ||
-      message == WM_WINDOWPOSCHANGED) {
+  if (affects_visibility) {
+    if (display_or_power_resume) {
+      SyncChildContentSize();
+    }
     UpdatePlaybackKeepAliveTimer();
+    if (display_or_power_resume && flutter_controller_ &&
+        ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) &&
+        !IsDeferringChildResize()) {
+      flutter_controller_->ForceRedraw();
+    }
   }
   return result;
 }

@@ -58,6 +58,9 @@ class Win32Window {
   // Defers resizing child_content_ during window resize batches (e.g. PiP transition)
   void SetDeferChildResize(bool defer);
 
+  // Ensures child_content_ matches the top-level client area when not minimized.
+  void SyncChildContentSize();
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that

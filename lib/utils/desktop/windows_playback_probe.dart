@@ -30,12 +30,32 @@ class WindowsPlaybackProbe {
   }
 
   WindowsPlaybackProbe(NativePlayer player)
-    : _client = _api.mpv_create_client(player.ctx, nullptr);
+    : _client = _api.mpv_create_client(player.ctx, nullptr) {
+    _requestAudioPts();
+  }
 
   FrameProgress? frames() {
     final read = _read;
     if (read == null) return null;
     return (submitted: read(0), callbacks: read(1), presented: read(2));
+  }
+
+  int? deviceLost() {
+    final read = _read;
+    if (read == null) return null;
+    return read(3);
+  }
+
+  void _requestAudioPts() {
+    if (_client == nullptr || _pending) return;
+    _pending =
+        _api.mpv_get_property_async(
+          _client,
+          ++_request,
+          _property,
+          mp.mpv_format.MPV_FORMAT_DOUBLE,
+        ) >=
+        0;
   }
 
   ({bool sampled, double? pts}) poll() {
@@ -60,16 +80,7 @@ class WindowsPlaybackProbe {
         }
       }
     }
-    if (!_pending) {
-      _pending =
-          _api.mpv_get_property_async(
-            _client,
-            ++_request,
-            _property,
-            mp.mpv_format.MPV_FORMAT_DOUBLE,
-          ) >=
-          0;
-    }
+    _requestAudioPts();
     return (sampled: sampled, pts: pts);
   }
 

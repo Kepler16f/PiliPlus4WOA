@@ -47,15 +47,15 @@ class PlaybackHealth {
         : 0;
     if (_audioMisses >= 3) return PlaybackFault.audio;
 
-    if (!visible || frames == null || last == null || last.submitted == 0) {
+    if (!visible || frames == null || last == null) {
       _videoMisses = _presentationMisses = 0;
       return null;
     }
     final submitting = frames.submitted > last.submitted;
-    _videoMisses =
-        !submitting && audio != null && oldAudio != null && audio > oldAudio
-        ? _videoMisses + 1
-        : 0;
+    final clockAdvancing = (audio != null && oldAudio != null)
+        ? audio > oldAudio
+        : (oldAudio == null && position > previous);
+    _videoMisses = !submitting && clockAdvancing ? _videoMisses + 1 : 0;
     _presentationMisses = submitting && frames.presented == last.presented
         ? _presentationMisses + 1
         : 0;

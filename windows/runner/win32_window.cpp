@@ -275,13 +275,36 @@ void Win32Window::SetQuitOnClose(bool quit_on_close) {
 
 void Win32Window::SetDeferChildResize(bool defer) {
   defer_child_resize_ = defer;
-  if (!defer && pending_child_resize_) {
+  if (!defer) {
+    const bool had_pending = pending_child_resize_;
     pending_child_resize_ = false;
-    if (child_content_ != nullptr) {
+    if (had_pending && child_content_ != nullptr) {
       RECT rect = GetClientArea();
       MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                  rect.bottom - rect.top, TRUE);
+    } else {
+      SyncChildContentSize();
     }
+  }
+}
+
+void Win32Window::SyncChildContentSize() {
+  if (window_handle_ == nullptr || child_content_ == nullptr ||
+      defer_child_resize_ || ::IsIconic(window_handle_)) {
+    return;
+  }
+  const RECT rect = GetClientArea();
+  const LONG target_width = rect.right - rect.left;
+  const LONG target_height = rect.bottom - rect.top;
+  if (target_width <= 0 || target_height <= 0) {
+    return;
+  }
+  RECT child_rect{};
+  if (!::GetClientRect(child_content_, &child_rect) ||
+      (child_rect.right - child_rect.left) != target_width ||
+      (child_rect.bottom - child_rect.top) != target_height) {
+    MoveWindow(child_content_, rect.left, rect.top, target_width, target_height,
+               TRUE);
   }
 }
 

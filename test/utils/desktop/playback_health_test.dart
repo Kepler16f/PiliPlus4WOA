@@ -55,6 +55,20 @@ void main() {
       expect(tick(i, silent: true), isNull);
     }
   });
+  test('first-launch zero submitted frames and silent stalled video trigger video fault', () {
+    // First video in process where global submitted counter is still 0 while audio plays.
+    for (var i = 1; i < 4; i++) {
+      expect(tick(i, sent: 0, shown: 0), isNull);
+    }
+    expect(tick(4, sent: 0, shown: 0), PlaybackFault.video);
+
+    // Silent / unavailable audio-pts source whose position advances while video stalls.
+    health.reset();
+    for (var i = 1; i < 4; i++) {
+      expect(tick(i, sent: 1, shown: 1, silent: true), isNull);
+    }
+    expect(tick(4, sent: 1, shown: 1, silent: true), PlaybackFault.video);
+  });
   test('reset, backward seek and progress break a stall streak', () {
     tick(1);
     tick(2, sent: 1);

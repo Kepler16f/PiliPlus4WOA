@@ -157,7 +157,7 @@ index 136e641c7..c27cdcf35 100644
    if (!tex) return E_FAIL;
  
    tex->AddRef();
-@@ -110,119 +108,20 @@ MailboxSwapChain::GetDesc(DXGI_SWAP_CHAIN_DESC* pDesc) {
+@@ -110,119 +108,23 @@ MailboxSwapChain::GetDesc(DXGI_SWAP_CHAIN_DESC* pDesc) {
    return S_OK;
  }
  
@@ -167,6 +167,7 @@ index 136e641c7..c27cdcf35 100644
 -  // PiliPlus4WOA: immediately flush the Signal command so the Qualcomm Adreno
 -  // GPU driver does not buffer it indefinitely in CPU driver memory.
 +bool MailboxSwapChain::ProducerCommit() {
++  if (!device_ || FAILED(device_->GetDeviceRemovedReason())) return false;
 +  const uint64_t sequence = submitted_ + 1;
 +  if (FAILED(context4_->Signal(fence_.Get(), sequence))) return false;
 +  // Adreno can buffer the Signal until an explicit submission.
@@ -237,8 +238,10 @@ index 136e641c7..c27cdcf35 100644
 -      break;
 -    }
 -  }
++  const uint64_t completed = fence_->GetCompletedValue();
++  if (completed == UINT64_MAX) return false;
 +  submitted_ = sequence;
-+  frames_.Commit(sequence, fence_->GetCompletedValue());
++  frames_.Commit(sequence, completed);
 +  return true;
  }
  
@@ -287,7 +290,7 @@ index 136e641c7..c27cdcf35 100644
  }
  
  HRESULT MailboxSwapChain::AllocateSlots() {
-@@ -276,26 +175,7 @@ HRESULT MailboxSwapChain::AllocateSlots() {
+@@ -276,26 +178,7 @@ HRESULT MailboxSwapChain::AllocateSlots() {
        return hr;
      }
  
@@ -431,17 +434,18 @@ index fb6004b70..8171b988c 100644
  #include <cstdio>
  #include <string>
  
-@@ -36,7 +37,8 @@ struct PiliRenderTrace {
+@@ -36,7 +37,9 @@ struct PiliRenderTrace {
    long long frame = 0;
    long long render = 0;
    long long commit = 0;
 -  long long cb = 0;
 +  std::atomic<long long> cb{0};
 +  std::atomic<long long> advanced{0};
++  std::atomic<long long> device_lost{0};
    long long mark = 0;
    long long swap = 0;
  
-@@ -80,9 +82,9 @@ struct PiliRenderTrace {
+@@ -80,9 +83,9 @@ struct PiliRenderTrace {
      if (::fopen_s(&f, path.c_str(), "a") == 0 && f != nullptr) {
        std::fprintf(f,
                     "t=%lu frame=%lld render=%lld commit=%lld cb=%lld "
@@ -496,7 +500,7 @@ index 280618d7c..1b99d8f24 100644
        if (SUCCEEDED(hr) && buffer != nullptr) {
          auto* target = static_cast<ID3D11Texture2D*>(buffer);
          mpv_d3d11_fbo fbo{target};
-@@ -232,18 +234,23 @@ void VideoOutput::Render() {
+@@ -232,18 +234,31 @@ void VideoOutput::Render() {
          target->Release();
          mpv_render_context_report_swap(render_context_);
          g_piliTrace.swap++;
@@ -504,6 +508,11 @@ index 280618d7c..1b99d8f24 100644
 -          d3d11_renderer_->ProducerCommit();
 +        if (render_res >= 0 && d3d11_renderer_->mailbox()->ProducerCommit()) {
            g_piliTrace.commit++;
++        } else {
++          if (FAILED(d3d11_renderer_->device()->GetDeviceRemovedReason())) {
++            g_piliTrace.device_lost++;
++          }
++          return;
          }
        } else {
          std::cout << "media_kit: VideoOutput: could not obtain a D3D11 render "
@@ -520,11 +529,14 @@ index 280618d7c..1b99d8f24 100644
 +        mpv_render_context_render(render_context_, params);
          mpv_render_context_report_swap(render_context_);
          g_piliTrace.swap++;
++        if (FAILED(d3d11_renderer_->device()->GetDeviceRemovedReason())) {
++          g_piliTrace.device_lost++;
++        }
 +        return;
        }
      }
      // S/W
-@@ -282,9 +289,10 @@ void VideoOutput::Render() {
+@@ -282,9 +297,10 @@ void VideoOutput::Render() {
  
  void VideoOutput::SetTextureUpdateCallback(
      std::function<void(int64_t, int64_t, int64_t)> callback) {
@@ -538,7 +550,7 @@ index 280618d7c..1b99d8f24 100644
  }
  
  void VideoOutput::SetSize(std::optional<int64_t> width,
-@@ -346,8 +354,8 @@ void VideoOutput::CheckAndResize() {
+@@ -346,8 +362,8 @@ void VideoOutput::CheckAndResize() {
    }
    int64_t current_width = -1, current_height = -1;
    if (d3d11_renderer_ != nullptr) {
@@ -549,7 +561,7 @@ index 280618d7c..1b99d8f24 100644
    }
    if (pixel_buffer_ != nullptr) {
      // PiliPlus4WOA: a lookup can miss during the texture registration window;
-@@ -363,7 +371,7 @@ void VideoOutput::CheckAndResize() {
+@@ -363,7 +379,7 @@ void VideoOutput::CheckAndResize() {
    // Either H/W or S/W rendered.
    assert(current_width > 0);
    assert(current_height > 0);
@@ -558,7 +570,7 @@ index 280618d7c..1b99d8f24 100644
      // No creation of new texture required.
      return;
    }
-@@ -372,7 +380,41 @@ void VideoOutput::CheckAndResize() {
+@@ -372,7 +388,41 @@ void VideoOutput::CheckAndResize() {
  
  void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
    std::cout << required_width << " " << required_height << std::endl;
@@ -601,7 +613,7 @@ index 280618d7c..1b99d8f24 100644
    if (texture_id_) {
      registrar_->texture_registrar()->UnregisterTexture(
          texture_id_, [&, id = texture_id_]() {
-@@ -386,10 +428,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+@@ -386,10 +436,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
              if (texture_variants_.find(id) != texture_variants_.end()) {
                texture_variants_.erase(id);
              }
@@ -612,7 +624,7 @@ index 280618d7c..1b99d8f24 100644
              // S/W
              if (pixel_buffer_textures_.find(id) !=
                  pixel_buffer_textures_.end()) {
-@@ -399,61 +437,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
+@@ -399,61 +445,6 @@ void VideoOutput::Resize(int64_t required_width, int64_t required_height) {
          });
      texture_id_ = 0;
    }

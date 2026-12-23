@@ -1,6 +1,7 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 import 'dart:io' show Platform;
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -42,13 +43,43 @@ class WindowController {
   Timer? _moveTimer;
   Timer? _resizeTimer;
   Timer? _bgTrimTimer;
+  Timer? _postResizeFrameTimer;
   static const _kDuration = Duration(milliseconds: 200);
   static const _kBgTrimDelay = Duration(milliseconds: 300);
+  // Exceeds Flutter Windows' kWindowResizeTimeout (100ms) so a timed-out
+  // ResizeState::kResizeStarted is guaranteed a matching Dart Scene render.
+  static const _kPostResizeFrameDelay = Duration(milliseconds: 140);
 
   static const _syncChannel = MethodChannel('piliplus/window_sync');
   bool _isTransitioning = false;
   bool get isTransitioning => _isTransitioning;
   bool _playbackKeepAlive = false;
+
+  void scheduleForcedFrameIfPlaying({bool includeDelayedFollowUp = false}) {
+    if (!Platform.isWindows) return;
+    if (!_playbackKeepAlive &&
+        !(PlPlayerController.instance?.playerStatus.isPlaying ?? false)) {
+      return;
+    }
+    SchedulerBinding.instance.scheduleForcedFrame();
+    if (includeDelayedFollowUp) {
+      _postResizeFrameTimer?.cancel();
+      _postResizeFrameTimer = Timer(_kPostResizeFrameDelay, () {
+        if (_playbackKeepAlive ||
+            (PlPlayerController.instance?.playerStatus.isPlaying ?? false)) {
+          SchedulerBinding.instance.scheduleForcedFrame();
+        }
+      });
+    }
+  }
+
+  Future<void> nudgeCompositor() async {
+    if (!Platform.isWindows) return;
+    try {
+      await _syncChannel.invokeMethod('nudgeCompositor');
+    } catch (_) {}
+    SchedulerBinding.instance.scheduleForcedFrame();
+  }
 
   Future<void> setPlaybackKeepAlive(bool playing) async {
     if (!Platform.isWindows) return;
@@ -81,6 +112,7 @@ class WindowController {
       try {
         await _syncChannel.invokeMethod('endResizeBatch');
       } catch (_) {}
+      scheduleForcedFrameIfPlaying(includeDelayedFollowUp: true);
     }
   }
 
@@ -113,6 +145,7 @@ class WindowController {
       case WindowFocusedEvent():
         // https://github.com/leanflutter/window_manager/issues/571
         _setOpacityOnWindows(1.0);
+        scheduleForcedFrameIfPlaying();
         break;
       case WindowBlurredEvent():
         break;
@@ -129,6 +162,8 @@ class WindowController {
           windowMaximizedPref = _isMaximized = false;
         }
         _playIfNeeded();
+        unawaited(nudgeCompositor());
+        scheduleForcedFrameIfPlaying(includeDelayedFollowUp: true);
         break;
       case WindowMovedEvent():
         _moveTimer?.cancel();
@@ -136,7 +171,10 @@ class WindowController {
         break;
       case WindowResizedEvent():
         _resizeTimer?.cancel();
-        _resizeTimer = Timer(_kDuration, onWindowResized);
+        _resizeTimer = Timer(_kDuration, () {
+          onWindowResized();
+          scheduleForcedFrameIfPlaying();
+        });
         break;
       case WindowCreatedEvent():
         break;
@@ -284,6 +322,8 @@ class WindowController {
       ..focus()
       ..show();
     _playIfNeeded();
+    unawaited(nudgeCompositor());
+    scheduleForcedFrameIfPlaying(includeDelayedFollowUp: true);
   }
 
   /// 托盘图标点击：窗口可见则隐藏，不可见则显示。
@@ -303,6 +343,8 @@ class WindowController {
     _resizeTimer?.cancel();
     _bgTrimTimer?.cancel();
     _bgTrimTimer = null;
+    _postResizeFrameTimer?.cancel();
+    _postResizeFrameTimer = null;
     final id = _windowId;
     if (id != null) {
       _window?.removeListener(id);

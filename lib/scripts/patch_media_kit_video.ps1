@@ -1174,16 +1174,28 @@ if ($useDxgi) {
         if (!$trace.text.Contains('  void tick() {')) { throw 'missing DXGI trace tick' }
         $trace.text = $trace.text.Replace('  void tick() {', $hook.Replace("`r`n", "`n"))
     }
+    $exports = @"
+
+extern "C" __declspec(dllexport) long long PiliPlaybackCounter(int index) {
+  if (index == 0) return g_piliTrace.published_commit.load(std::memory_order_relaxed);
+  if (index == 1) return g_piliTrace.cb.load(std::memory_order_relaxed);
+  if (index == 2) return g_piliTrace.advanced.load(std::memory_order_relaxed);
+  if (index == 3) return g_piliTrace.device_lost.load(std::memory_order_relaxed);
+  return 0;
+}
+"@.Replace("`r`n", "`n")
     if (!$states[$videoPath].text.Contains('PiliPlaybackCounter')) {
-        $exports = @"
+        $states[$videoPath].text += "`n" + $exports + "`n"
+    } elseif (!$states[$videoPath].text.Contains('g_piliTrace.device_lost')) {
+        $legacyExports = @"
 
 extern "C" __declspec(dllexport) long long PiliPlaybackCounter(int index) {
   if (index == 0) return g_piliTrace.published_commit.load(std::memory_order_relaxed);
   if (index == 1) return g_piliTrace.cb.load(std::memory_order_relaxed);
   return g_piliTrace.advanced.load(std::memory_order_relaxed);
 }
-"@
-        $states[$videoPath].text += "`n" + $exports.Replace("`r`n", "`n") + "`n"
+"@.Replace("`r`n", "`n")
+        $states[$videoPath].text = $states[$videoPath].text.Replace($legacyExports, $exports)
     }
 }
 foreach ($path in $states.Keys) {
