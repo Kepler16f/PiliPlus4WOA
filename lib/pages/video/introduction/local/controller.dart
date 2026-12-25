@@ -168,7 +168,6 @@ class LocalIntroController extends CommonIntroController {
       ..aid = entry.avid
       ..bvid = entry.bvid
       ..cid.value = entry.cid
-      ..args['dirPath'] = entry.entryDirPath
       ..initFileSource(entry, isInit: false)
       ..playerInit();
     videoDetail

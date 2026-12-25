@@ -29,6 +29,13 @@ List<SettingsModel> get dmSettings => [
       setKey: SettingBoxKey.enableTapDm,
       defaultVal: true,
     ),
+  const SwitchModel(
+    title: '双指双击开关弹幕',
+    subtitle: '播放页双指双击屏幕快捷开启或关闭弹幕',
+    leading: Icon(CustomIcons.dm_settings),
+    setKey: SettingBoxKey.enableTwoFingerDoubleTapDm,
+    defaultVal: true,
+  ),
   NormalModel(
     title: '弹幕行高',
     subtitle: '默认1.6',

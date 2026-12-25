@@ -3,6 +3,27 @@ enum PlaybackFault { audio, video, presentation }
 
 typedef FrameProgress = ({int submitted, int callbacks, int presented});
 
+// A failed CDN can leave mpv buffering indefinitely without an error event.
+// Time only uninterrupted stalls. Slow connections still advance the buffer.
+class BufferingWatchdog {
+  Duration? _since;
+  Duration? _position;
+  Duration? _buffer;
+
+  void reset() => _since = null;
+
+  bool stalled(Duration now, Duration position, Duration buffer) {
+    final since = _since;
+    if (since == null || position != _position || buffer != _buffer) {
+      _position = position;
+      _buffer = buffer;
+      _since = now;
+      return false;
+    }
+    return now - since >= const Duration(seconds: 20);
+  }
+}
+
 class PlaybackHealth {
   Duration? _position;
   double? _audio;

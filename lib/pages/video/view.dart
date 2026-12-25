@@ -114,6 +114,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       videoDetailController.plPlayerController.pipNoDanmaku;
 
   bool isShowing = true;
+  double? _lastPinnedHeight;
 
   bool get isFullScreen =>
       videoDetailController.plPlayerController.isFullScreen.value;
@@ -551,7 +552,10 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             controller: videoDetailController.scrollCtr,
             scrollBehavior: const NoOverscrollIndicator(),
             pinnedHeaderSliverHeightBuilder: () {
-              double pinnedHeight = this.isFullScreen || !isPortrait
+              if (!isShowing && _lastPinnedHeight != null) {
+                return _lastPinnedHeight!;
+              }
+              final pinnedHeight = this.isFullScreen || !isPortrait
                   ? maxHeight - (isWindowMode && !isPortrait ? 0 : padding.top)
                   : videoDetailController.isExpanding ||
                         videoDetailController.isCollapsing
@@ -574,7 +578,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                   videoDetailController.refreshPage();
                 });
               }
-              return pinnedHeight;
+              return _lastPinnedHeight = pinnedHeight;
             },
             headerSliverBuilder: (context, innerBoxIsScrolled) {
               final height = isFullScreen || !isPortrait
@@ -1439,6 +1443,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     return DecoratedBox(
       decoration: BoxDecoration(
+        // Hit-test the gaps between the tabs and danmaku controls as well.
+        color: Colors.transparent,
         border: Border(
           bottom: BorderSide(
             color: theme.dividerColor.withValues(alpha: 0.1),

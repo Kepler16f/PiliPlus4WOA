@@ -1,4 +1,3 @@
-
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
@@ -24,19 +23,52 @@ abstract final class VideoUtils {
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
 
+  // A relay port (e.g. :4483) belongs to that endpoint only. Keep the
+  // signed path and query byte-for-byte when moving to an HTTPS mirror.
+  static String _mirrorUrl(String url, String host) {
+    final start = url.indexOf('/', url.indexOf('://') + 3);
+    if (start < 0) return url;
+    return 'https://$host${url.substring(start)}';
+  }
+
+  // Retry with an unmodified URL from the freshly fetched play response.
+  // Prefer a regular mirror on another endpoint over a relay or the failed host.
+  static String _retryUrl(Iterable<String> urls, String failedUrl) {
+    final failed = Uri.tryParse(failedUrl)?.authority;
+    String? alternate;
+    for (final url in urls) {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          uri.authority == failed ||
+          uri.host.isEmpty ||
+          (uri.scheme != 'http' && uri.scheme != 'https')) {
+        continue;
+      }
+      if (_mirrorRegex.hasMatch(url) && uri.queryParameters['os'] != 'mcdn') {
+        return url;
+      }
+      alternate ??= url;
+    }
+    return alternate ?? urls.first;
+  }
+
   static String getCdnUrl(
     Iterable<String> urls, {
     CDNService? defaultCDNService,
     bool isAudio = false,
+    String? failedUrl,
   }) {
+    if (failedUrl != null && failedUrl.isNotEmpty) {
+      return _retryUrl(urls, failedUrl);
+    }
     defaultCDNService ??= cdnService;
 
-    if (defaultCDNService == CDNService.baseUrl) {
+    if (defaultCDNService == CDNService.baseUrl ||
+        (isAudio && disableAudioCDN)) {
       return urls.first;
     }
 
-    if (defaultCDNService == CDNService.akamai &&
-        !(isAudio && disableAudioCDN)) {
+    if (defaultCDNService == CDNService.akamai) {
       // Akamai URLs have their own signature (e.g. hdnts). Replacing another
       // CDN's host preserves the wrong signature and results in HTTP 403.
       // Keep the API-provided URL intact, including its encoded query string.
@@ -58,11 +90,10 @@ abstract final class VideoUtils {
           // upos-sz-mirrorcoso1.bilivideo.com os=mcdn
           mcdnUpgcxcode = url;
         } else {
-          if (defaultCDNService == CDNService.backupUrl ||
-              (isAudio && disableAudioCDN)) {
+          if (defaultCDNService == CDNService.backupUrl) {
             return url;
           }
-          return uri.replace(host: defaultCDNService.host).toString();
+          return _mirrorUrl(url, defaultCDNService.host!);
         }
       }
 
@@ -100,9 +131,10 @@ abstract final class VideoUtils {
                   host: _proxyTf,
                   queryParameters: {'url': mcdnTf},
                 ).toString()
-        : Uri.parse(mcdnUpgcxcode)
-              .replace(host: defaultCDNService.host ?? CDNService.ali.host)
-              .toString();
+        : _mirrorUrl(
+            mcdnUpgcxcode,
+            defaultCDNService.host ?? CDNService.ali.host!,
+          );
   }
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {

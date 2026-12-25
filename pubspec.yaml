@@ -17,7 +17,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
 # update when release
-version: 2.2.1+5531
+version: 2.2.1+5532
 
 environment:
   sdk: ">=3.13.0"
@@ -80,7 +80,7 @@ dependencies:
       ref: main
   device_info_plus: ^13.1.0
   dio: ^5.9.1
-  dio_http2_adapter: ^2.7.1
+  dio_http2_adapter: ^2.9.0
   # Keep 0.1.2 (matches upstream 2.2.1 lockfile): 0.1.3 leaves '/./_urn:' paths after normalizeLegacyDlnaControlUrls.
   dlna_dart: 0.1.2
   dynamic_color: ^2.1.0

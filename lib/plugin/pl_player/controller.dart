@@ -58,7 +58,6 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
-import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show HapticFeedback, DeviceOrientation;
@@ -408,6 +407,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
   // 弹幕相关配置
   late final enableTapDm = PlatformUtils.isMobile && Pref.enableTapDm;
+  late final enableTwoFingerDoubleTapDm =
+      Pref.enableTwoFingerDoubleTapDm;
   late RuleFilter filters = Pref.danmakuFilterRule;
   // 关联弹幕控制器
   DanmakuController<DanmakuExtra>? danmakuController;
@@ -743,6 +744,14 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     try {
       _processing = true;
       _sourceEpoch++;
+      _bufferingWatchdog.reset();
+      // A reload changes the epoch before the previous reconnect's finally.
+      // Release its lock here, while retaining the budget for the same item.
+      if (!_reconnecting || this.cid != cid || _bvid != bvid) {
+        _reconnectAttempts = 0;
+        _lastReconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      _reconnecting = false;
       _repairing = false;
       _lastAudioRepair = _lastVideoRepair = _lastPresentationRepair = null;
       _videoRepairStreak = 0;
@@ -816,6 +825,9 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       }
     } finally {
       _processing = false;
+      if (_forceRefreshUrl && !_userPaused) {
+        _scheduleReconnect(forceRefreshUrl: true);
+      }
     }
   }
 
@@ -1155,6 +1167,13 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         message.contains('missing picture in access unit');
   }
 
+  static bool _isStreamOpenError(String message) {
+    return message.contains('SSL connect error') ||
+        message.contains('EDL: Could not open source file') ||
+        message.contains('Failed to open https://') ||
+        message.contains('Can not open external file https://');
+  }
+
   static bool _isHttpExpiredError(String message) {
     return message.contains('HTTP error 403') ||
         message.contains('403 Forbidden') ||
@@ -1171,6 +1190,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   }
 
   final _health = PlaybackHealth();
+  final _bufferingWatchdog = BufferingWatchdog();
   final _healthClock = Stopwatch()..start();
   WindowsPlaybackProbe? _probe;
   Timer? _healthTimer;
@@ -1195,6 +1215,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   }
 
   bool _hasVideoTrack(NativePlayer player) {
+    if (dataSource case FileSource(audioOnly: true)) return false;
     return !onlyPlayAudio.value &&
         (player.state.width > 0 ||
             (player.state.videoParams.dw ?? 0) > 0 ||
@@ -1204,9 +1225,26 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
   void _checkPlayback(NativePlayer player) {
     if (_playerCount == 0 || !identical(player, _videoPlayerController) ||
-        !player.state.playing || player.state.completed ||
-        isSeeking.value || isBuffering.value || _processing ||
+        player.state.completed || _userPaused || isSeeking.value || _processing ||
         _pipTransitioning || _reconnecting || _repairing) {
+      _bufferingWatchdog.reset();
+      _resetHealth();
+      return;
+    }
+    if (isBuffering.value && !isLive && !isFileSource &&
+        dataStatus.value == DataStatus.loaded) {
+      if (_bufferingWatchdog.stalled(
+        _healthClock.elapsed,
+        player.state.position,
+        player.state.buffer,
+      )) {
+        _bufferingWatchdog.reset();
+        _scheduleReconnect(forceRefreshUrl: true);
+      }
+    } else {
+      _bufferingWatchdog.reset();
+    }
+    if (!player.state.playing || isBuffering.value) {
       _resetHealth();
       return;
     }
@@ -1227,6 +1265,11 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         window != null &&
         window.isVisible &&
         !window.isMinimized;
+    // Background and audio-only playback may never submit a visible frame.
+    if (!visible && _reconnectAttempts > 0 &&
+        DateTime.now().difference(_lastReconnectAt) > const Duration(minutes: 1)) {
+      _reconnectAttempts = 0;
+    }
     if (visible && !SchedulerBinding.instance.framesEnabled) {
       // Heal WindowsLifecycleManager hidden/visible desync immediately.
       unawaited(WindowController.instance.nudgeCompositor());
@@ -1354,9 +1397,9 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
   // 是否已有一次自动重连在进行中（防止重连风暴/重复重连）
   bool _reconnecting = false;
+  bool get isReconnecting => _reconnecting;
   int _reconnectAttempts = 0;
-  // 重连冷却：上次发起重连的时间。若距上次不足冷却期则忽略本次错误，
-  // 避免 CDN 短时间反复断流时触发重连风暴（每次重连失败都会堆积泄漏）。
+  // 冷却期内合并开流失败事件，忽略重复的网络抖动。
   DateTime _lastReconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
   static const Duration _reconnectCooldown = Duration(seconds: 10);
   // 用户是否主动暂停过。play() 清、pause() 置。
@@ -1565,9 +1608,30 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     }
   }
 
+  Future<void> retryPlayback() async {
+    if (_reconnecting || _processing || !dataStatus.error || isFileSource || isLive) {
+      return;
+    }
+    final epoch = _sourceEpoch;
+    _reconnectAttempts = 0;
+    _lastReconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _userPaused = false;
+    _reconnecting = true;
+    dataStatus.value = DataStatus.loading;
+    try {
+      await (refreshPlayUrl() ?? refreshPlayer());
+      if (epoch == _sourceEpoch) dataStatus.value = DataStatus.loaded;
+    } catch (error, stack) {
+      if (epoch == _sourceEpoch) dataStatus.value = DataStatus.error;
+      Utils.reportError('playback retry failed: $error', stack);
+    } finally {
+      if (epoch == _sourceEpoch) _reconnecting = false;
+    }
+  }
+
   // 网络断连自动重连（含多次尝试）
   void _scheduleReconnect({bool forceRefreshUrl = false}) {
-    if (isFileSource) return;
+    if (isFileSource || dataStatus.error) return;
     if (forceRefreshUrl) {
       _forceRefreshUrl = true;
     }
@@ -1576,10 +1640,13 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     final cooldown = forceRefreshUrl
         ? const Duration(seconds: 6)
         : _reconnectCooldown;
-    if (now.difference(_lastReconnectAt) < cooldown) return;
-    _lastReconnectAt = now;
+    final since = now.difference(_lastReconnectAt);
+    final remaining = since.isNegative ? Duration.zero : cooldown - since;
+    if (remaining > Duration.zero && !forceRefreshUrl) return;
     _reconnecting = true;
-    unawaited(_tryReconnect());
+    // An open failure may fire only once during cooldown. Defer it instead
+    // of dropping it. Duplicate log/error events share this same attempt.
+    unawaited(_tryReconnect(remaining));
   }
 
   // 读取 mpv 属性（判定/诊断用）。读不到返回 null。
@@ -1601,7 +1668,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     return raw == null ? null : int.tryParse(raw);
   }
 
-  Future<void> _tryReconnect() async {
+  Future<void> _tryReconnect(Duration remaining) async {
     if (_playerCount == 0) {
       _reconnecting = false;
       return;
@@ -1609,10 +1676,12 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     final epoch = _sourceEpoch;
     final framesBefore = Platform.isWindows ? _probe?.frames() : null;
     try {
-      await Future.delayed(const Duration(milliseconds: 1500));
-      if (_playerCount == 0 || _processing || epoch != _sourceEpoch || _userPaused) {
+      const debounce = Duration(milliseconds: 1500);
+      await Future.delayed(remaining > debounce ? remaining : debounce);
+      if (_playerCount == 0 || epoch != _sourceEpoch || _userPaused) {
         return;
       }
+      if (_processing) return;
       // 播放已恢复则不再继续。注意不能只看 playerStatus.isPlaying：双流 DASH
       // 视频轨断流/403 时音频仍可凭缓冲继续播放、状态仍是 playing；必须确认
       // 视频提交帧数在这 1.5s 内确实还在推进（或当前处于纯听视频模式）才算恢复。
@@ -1635,6 +1704,15 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           return;
         }
       }
+      _lastReconnectAt = DateTime.now();
+      if (!isLive && _reconnectAttempts >= 3) {
+        _forceRefreshUrl = false;
+        _sawHttpExpiredError = false;
+        dataStatus.value = DataStatus.error;
+        isBuffering.value = false;
+        SmartDialog.showToast('视频线路连续连接失败，请切换 CDN 或稍后重试');
+        return;
+      }
       _reconnectAttempts++;
       final shouldRefreshUrl =
           !isLive && (_forceRefreshUrl || _sawHttpExpiredError || _reconnectAttempts > 2);
@@ -1653,6 +1731,12 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         }
       }
       await refreshPlayer();
+    } catch (error, stack) {
+      if (epoch == _sourceEpoch && !isLive) {
+        dataStatus.value = DataStatus.error;
+        isBuffering.value = false;
+      }
+      Utils.reportError('playback reconnect failed: $error', stack);
     } finally {
       if (epoch == _sourceEpoch) {
         _reconnecting = false;
@@ -1927,6 +2011,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       }),
       stream.buffering.listen((bool buffering) {
         if (buffering) _resetHealth();
+        if (!buffering) _bufferingWatchdog.reset();
         isBuffering.value = buffering;
         _updatePlaybackState();
       }),
@@ -1947,8 +2032,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
             unawaited(_repairPlayback(player, PlaybackFault.audio, logMsg));
             return;
           }
-          if (logMsg.contains('EDL: Could not open source file')) {
-            _scheduleReconnect();
+          if (_isStreamOpenError(logMsg)) {
+            _scheduleReconnect(forceRefreshUrl: !isLive);
             return;
           }
           Utils.reportError(
@@ -1977,38 +2062,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
           _scheduleReconnect(forceRefreshUrl: true);
           return;
         }
-        if (event.startsWith("Failed to open https://") ||
-            event.startsWith("Can not open external file https://") ||
-            //tcp: ffurl_read returned 0xdfb9b0bb
-            //tcp: ffurl_read returned 0xffffff99
-            event.startsWith('tcp: ffurl_read returned ')) {
-          if (!isBuffering.value || buffered.value > 0 || _sawHttpExpiredError) {
-            // Mid-playback failure (e.g. EDL video stream failed while audio
-            // buffer keeps playing): route through _scheduleReconnect so video
-            // progress is verified and expired URLs escalate to refreshPlayUrl.
-            _scheduleReconnect(forceRefreshUrl: _sawHttpExpiredError);
-            return;
-          }
-          EasyThrottle.throttle(
-            'controllerStream.error.listen',
-            const Duration(milliseconds: 10000),
-            () {
-              Future.delayed(const Duration(milliseconds: 3000), () {
-                if (isBuffering.value && buffered.value == 0) {
-                  SmartDialog.showToast(
-                    '视频链接打开失败，重试中',
-                    displayTime: const Duration(milliseconds: 500),
-                  );
-                  if (_sawHttpExpiredError) {
-                    _sawHttpExpiredError = false;
-                    unawaited(refreshPlayUrl() ?? refreshPlayer() ?? Future.value());
-                  } else {
-                    refreshPlayer();
-                  }
-                }
-              });
-            },
-          );
+        if (_isStreamOpenError(event)) {
+          _scheduleReconnect(forceRefreshUrl: true);
         } else if (_isNetworkResetError(event)) {
           // 播放中途网络连接被重置（WSAECONNRESET），从当前进度自动重连续播，
           // 避免播放器卡死。10 秒节流防止频繁重连风暴。
@@ -2306,6 +2361,19 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   bool get isCompleted =>
       videoPlayerController!.state.completed ||
       durationInMilliseconds - positionInMilliseconds <= 50;
+
+  void toggleDanmaku() {
+    final newVal = !enableShowDanmakuAdaptive.value;
+    enableShowDanmakuAdaptive.value = newVal;
+    if (!tempPlayerConf) {
+      setting.put(
+        isLive
+            ? SettingBoxKey.enableShowLiveDanmaku
+            : SettingBoxKey.enableShowDanmaku,
+        newVal,
+      );
+    }
+  }
 
   // 双击播放、暂停
   // ARM64 修改版：改走本控制器自己的 play()/pause()，而不是直接对 media_kit

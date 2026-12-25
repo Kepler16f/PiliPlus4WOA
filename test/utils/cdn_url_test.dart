@@ -16,6 +16,55 @@ void main() {
     VideoUtils.disableAudioCDN = false;
   });
 
+  const path = '/upgcxcode/01/stream.m4s?os=mcdn&x=%2b%2f&x=a+b';
+  const relay = 'https://example.mcdn.bilivideo.cn:4483$path';
+  const mirror = 'https://upos-sz-mirrorali.bilivideo.com$path';
+
+  test('rewriting a relay drops its port for DASH audio and video', () {
+    for (final service in [CDNService.backupUrl, CDNService.ali]) {
+      for (final audio in [false, true]) {
+        expect(
+          VideoUtils.getCdnUrl(
+            [relay],
+            defaultCDNService: service,
+            isAudio: audio,
+          ),
+          mirror,
+        );
+      }
+    }
+  });
+
+  test('mirror replacement upgrades HTTP and preserves signed bytes', () {
+    expect(
+      VideoUtils.getCdnUrl(
+        ['http://upos-sz-mirrorcos.bilivideo.com/upgcxcode/01/a?x=%2b&a=+'],
+        defaultCDNService: CDNService.ali,
+      ),
+      'https://upos-sz-mirrorali.bilivideo.com/upgcxcode/01/a?x=%2b&a=+',
+    );
+  });
+
+  test('unmodified primary and audio URLs retain their own port', () {
+    VideoUtils.disableAudioCDN = true;
+    expect(VideoUtils.getCdnUrl([relay], isAudio: true), relay);
+    expect(
+      VideoUtils.getCdnUrl([relay], defaultCDNService: CDNService.baseUrl),
+      relay,
+    );
+  });
+
+  test('retry skips failed endpoint, prefers signed mirror over relay', () {
+    expect(
+      VideoUtils.getCdnUrl([relay, cosov, akamai], failedUrl: '$cosov&old=1'),
+      akamai,
+    );
+    expect(VideoUtils.getCdnUrl([relay, cosov], failedUrl: mirror), cosov);
+    expect(VideoUtils.getCdnUrl([relay], failedUrl: mirror), relay);
+    expect(VideoUtils.getCdnUrl([cosov], failedUrl: '$cosov&old=1'), cosov);
+    expect(VideoUtils.cdnService, CDNService.akamai);
+  });
+
   test('Akamai selects its signed backup without changing any bytes', () {
     expect(VideoUtils.getCdnUrl([cosov, akamai]), akamai);
   });

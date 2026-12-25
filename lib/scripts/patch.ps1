@@ -102,7 +102,8 @@ $patches = @($ModalBarrierPatch, $TextSelectionPatch, $MouseCursorPatch,
             $SelectableRegionPatch, $EditableTextPatch, $TextFieldPatch,
             $ScrollPositionPatch, $ScrollablePatch, $ScrollableGesturePatch,
             $DraggableScrollableSheetPatch, $ScaffoldPatch, $TextPatch,
-            $TextPainterPatch, $SliverPatch, $RefreshIndicatorPatch, $MediaQueryPatch)
+            $TextPainterPatch, $SliverPatch, $RefreshIndicatorPatch, $MediaQueryPatch,
+            "lib/scripts/sliver_list.patch", "lib/scripts/sliver_persistent_header.patch")
 
 foreach ($pick in $picks) {
     git stash
@@ -166,7 +167,8 @@ $TabsPatchMaterial = "lib/scripts/material/tabs.patch"
 # 数组与上游 Windows 分支保持一致。
 $patches_material = @($ModalBarrierPatchMaterial, $NavigationDrawerPatchMaterial, $PopupMenuPatchMaterial,
                     $FABPatchMaterial, $TextFieldPatchMaterial, $ScaffoldPatchMaterial, $RefreshIndicatorPatchMaterial,
-                    $TabsPatchMaterial)
+                    $TabsPatchMaterial, "lib/scripts/material/app_bar.patch",
+                    "lib/scripts/material/flexible_space_bar.patch")
 
 # 解析当前 workspace 的依赖后，再通过 package_config 定位补丁目标。
 Write-Host "running flutter pub get before patching dependencies..."
@@ -218,6 +220,20 @@ foreach ($patch in $patches_material) {
     git apply $patchPath
     if ($LASTEXITCODE -ne 0) { throw "$LASTEXITCODE" }
 }
+
+# SliverPersistentHeaderDelegate.build gains an optional childExtent parameter.
+$cupertinoDir = Get-PackageDirectory "cupertino_ui"
+$navPatch = Join-Path $env:GITHUB_WORKSPACE "lib/scripts/cupertino/nav_bar.patch"
+(Get-Content -LiteralPath $navPatch -Raw) -replace "`r`n", "`n" |
+    Set-Content -NoNewline -LiteralPath $navPatch
+Push-Location $cupertinoDir
+try {
+    git apply --reverse --check $navPatch 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        git apply $navPatch
+        if ($LASTEXITCODE -ne 0) { throw "cupertino nav_bar patch failed" }
+    }
+} finally { Pop-Location }
 
 # WOA 修改版：对齐上游 Predidit/canvas_danmaku (#19 pipeline / #25 microsecond repaint)
 # 与 bggRGjQaUbCoE/canvas_danmaku (#19 FilterQuality.low) 的弹幕渲染管线补丁。

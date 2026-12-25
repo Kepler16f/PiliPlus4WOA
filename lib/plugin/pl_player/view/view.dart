@@ -12,6 +12,7 @@ import 'package:PiliPlus/common/widgets/disabled_icon.dart';
 import 'package:PiliPlus/common/widgets/gesture/immediate_tap_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/gesture/mouse_interactive_viewer.dart';
 import 'package:PiliPlus/common/widgets/gesture/player_gesture_recognizer.dart';
+import 'package:PiliPlus/common/widgets/gesture/two_finger_double_tap_gesture_recognizer.dart';
 import 'package:PiliPlus/common/widgets/loading_widget.dart';
 import 'package:PiliPlus/common/widgets/pair.dart';
 import 'package:PiliPlus/common/widgets/player_bar.dart';
@@ -388,6 +389,13 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       _tapGestureRecognizer = ImmediateTapGestureRecognizer(onTapUp: _onTapUp);
     }
 
+    if (plPlayerController.enableTwoFingerDoubleTapDm) {
+      _twoFingerDoubleTapRecognizer = TwoFingerDoubleTapGestureRecognizer(
+        debugOwner: this,
+        onTwoFingerDoubleTap: _onTwoFingerDoubleTap,
+      );
+    }
+
     _doubleTapGestureRecognizer = DoubleTapGestureRecognizer()
       ..onDoubleTapDown = _onDoubleTapDown;
 
@@ -558,6 +566,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     _stopPipDrag();
     _danmakuListener?.cancel();
     _tapGestureRecognizer.dispose();
+    _twoFingerDoubleTapRecognizer?.dispose();
     _longPressRecognizer?.dispose();
     _doubleTapGestureRecognizer.dispose();
     _scaleGestureRecognizer.dispose();
@@ -594,38 +603,41 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         plPlayerController: plPlayerController,
       ),
 
-      /// 上一集
-      BottomControlType.pre => ComBtn(
-        width: widgetWidth,
-        height: 30,
-        tooltip: '上一集',
-        icon: const Icon(
-          Icons.skip_previous,
-          size: 22,
-          color: Colors.white,
-        ),
-        onTap: () {
-          if (!introController.prevPlay()) {
-            SmartDialog.showToast('已经是第一集了');
-          }
-        },
-      ),
-
-      /// 下一集
-      BottomControlType.next => ComBtn(
-        width: widgetWidth,
-        height: 30,
-        tooltip: '下一集',
-        icon: const Icon(
-          Icons.skip_next,
-          size: 22,
-          color: Colors.white,
-        ),
-        onTap: () {
-          if (!introController.nextPlay()) {
-            SmartDialog.showToast('已经是最后一集了');
-          }
-        },
+      /// 上/下一集
+      BottomControlType.skip => Row(
+        mainAxisSize: .min,
+        children: [
+          ComBtn(
+            width: widgetWidth,
+            height: 30,
+            tooltip: '上一集',
+            icon: const Icon(
+              Icons.skip_previous,
+              size: 22,
+              color: Colors.white,
+            ),
+            onTap: () {
+              if (!introController.prevPlay()) {
+                SmartDialog.showToast('已经是第一集了');
+              }
+            },
+          ),
+          ComBtn(
+            width: widgetWidth,
+            height: 30,
+            tooltip: '下一集',
+            icon: const Icon(
+              Icons.skip_next,
+              size: 22,
+              color: Colors.white,
+            ),
+            onTap: () {
+              if (!introController.nextPlay()) {
+                SmartDialog.showToast('已经是最后一集了');
+              }
+            },
+          ),
+        ],
       ),
 
       /// 时间进度
@@ -1099,7 +1111,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     List<BottomControlType> userSpecifyItemLeft = [
       .playOrPause,
       .time,
-      if (!isNotFileSource || anySeason) ...[.pre, .next],
+      if (plPlayerController.isFileSource || anySeason) .skip,
     ];
 
     final flag =
@@ -1482,6 +1494,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     }
   }
 
+  void _onTwoFingerDoubleTap() {
+    plPlayerController.toggleDanmaku();
+  }
+
   LongPressGestureRecognizer? _longPressRecognizer;
   LongPressGestureRecognizer get longPressRecognizer => _longPressRecognizer ??=
       LongPressGestureRecognizer(
@@ -1495,6 +1511,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         ..onLongPressCancel = (() =>
             plPlayerController.setLongPressStatus(false));
   late final ImmediateTapGestureRecognizer _tapGestureRecognizer;
+  TwoFingerDoubleTapGestureRecognizer? _twoFingerDoubleTapRecognizer;
   late final DoubleTapGestureRecognizer _doubleTapGestureRecognizer;
   late final PlayerScaleGestureRecognizer _scaleGestureRecognizer;
 
@@ -1543,6 +1560,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           _doubleTapGestureRecognizer.addPointer(event);
           longPressRecognizer.addPointer(event);
         }
+        _twoFingerDoubleTapRecognizer?.addPointer(event);
         _scaleGestureRecognizer
           ..isPosAllowed = _isPositionAllowed(event.localPosition)
           ..addPointer(event);
@@ -1555,6 +1573,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         _doubleTapGestureRecognizer.addPointer(event);
         longPressRecognizer.addPointer(event);
       }
+      _twoFingerDoubleTapRecognizer?.addPointer(event);
       _scaleGestureRecognizer.addPointer(event);
     }
   }
@@ -2192,6 +2211,16 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           // 独占画面。否则拖动进度条那套转圈会和自愈那套叠在一起（用户报的重叠）。
           if (plPlayerController.isRecovering.value) {
             return const SizedBox.shrink();
+          }
+          if (plPlayerController.dataStatus.error &&
+              !isLive && !plPlayerController.isFileSource) {
+            return Center(
+              child: FilledButton.icon(
+                onPressed: plPlayerController.retryPlayback,
+                icon: const Icon(Icons.refresh),
+                label: const Text('播放失败，点击重试'),
+              ),
+            );
           }
           if (plPlayerController.dataStatus.loading ||
               (plPlayerController.isBuffering.value &&

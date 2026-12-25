@@ -2,6 +2,24 @@ import 'package:PiliPlus/utils/desktop/playback_health.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('only uninterrupted buffering without progress triggers a retry', () {
+    final watchdog = BufferingWatchdog();
+    bool tick(int time, int position, int buffer) => watchdog.stalled(
+      Duration(seconds: time),
+      Duration(seconds: position),
+      Duration(seconds: buffer),
+    );
+
+    expect(tick(0, 0, 0), isFalse);
+    expect(tick(19, 0, 0), isFalse);
+    expect(tick(20, 0, 1), isFalse);
+    expect(tick(39, 1, 1), isFalse);
+    expect(tick(59, 1, 1), isTrue);
+    watchdog.reset();
+    expect(tick(120, 1, 1), isFalse);
+    expect(tick(140, 1, 1), isTrue);
+  });
+
   late PlaybackHealth health;
   setUp(() => health = PlaybackHealth());
 

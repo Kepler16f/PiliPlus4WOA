@@ -40,15 +40,18 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "launchAtStartup"; Description: "{cm:AutoStartProgram,{{DISPLAY_NAME}}}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+Source: "{{SETUP_ICON_FILE}}"; DestDir: "{app}"; DestName: "PiliPlus.ico"; Flags: ignoreversion
 Source: "{{SOURCE_DIR}}\\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
-Name: "{autoprograms}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"
-Name: "{autodesktop}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"; Tasks: desktopicon
-Name: "{userstartup}\\{{DISPLAY_NAME}}"; Filename: "{app}\\{{EXECUTABLE_NAME}}"; WorkingDir: "{app}"; Tasks: launchAtStartup
+Name: "{autoprograms}\{{DISPLAY_NAME}}"; Filename: "{app}\{{EXECUTABLE_NAME}}"; AppUserModelID: "Kepler16f.PiliPlus4WOA"; IconFilename: "{app}\PiliPlus.ico"; IconIndex: 0
+Name: "{autodesktop}\{{DISPLAY_NAME}}"; Filename: "{app}\{{EXECUTABLE_NAME}}"; AppUserModelID: "Kepler16f.PiliPlus4WOA"; IconFilename: "{app}\PiliPlus.ico"; IconIndex: 0; Tasks: desktopicon
+Name: "{userstartup}\{{DISPLAY_NAME}}"; Filename: "{app}\{{EXECUTABLE_NAME}}"; AppUserModelID: "Kepler16f.PiliPlus4WOA"; IconFilename: "{app}\PiliPlus.ico"; IconIndex: 0; WorkingDir: "{app}"; Tasks: launchAtStartup
 
 [Registry]
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\Kepler16f.PiliPlus4WOA"; ValueType: string; ValueName: "DisplayName"; ValueData: "{{DISPLAY_NAME}}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\AppUserModelId\Kepler16f.PiliPlus4WOA"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\PiliPlus.ico"
 Root: HKCU; Subkey: "Software\\Classes\\bilibili"; ValueType: string; ValueData: "URL:Bilibili Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\\Classes\\bilibili"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\\Classes\\bilibili\\DefaultIcon"; ValueType: string; ValueData: "{app}\\{{EXECUTABLE_NAME}},0"

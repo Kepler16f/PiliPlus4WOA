@@ -776,16 +776,8 @@ class VideoDetailController extends GetxController
     seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
       isFileSource
-          ? FileSource(
-              dir: args['dirPath'],
-              typeTag: entry.typeTag!,
-              isMp4: entry.mediaType == 1,
-              hasDashAudio: entry.hasDashAudio,
-            )
-          : NetworkSource(
-              videoSource: videoUrl!,
-              audioSource: audioUrl,
-            ),
+          ? FileSource.fromEntry(entry)
+          : NetworkSource(videoSource: videoUrl!, audioSource: audioUrl),
       seekTo: seek,
       duration: data.timeLength == null
           ? null
@@ -871,6 +863,7 @@ class VideoDetailController extends GetxController
   // 视频链接
   /// TODO: merge [DownloadHttp.getVideoUrl].
   Future<void> queryVideoUrl({
+    bool retryCdn = false,
     bool fromReset = false,
     bool autoFullScreenFlag = false,
   }) async {
@@ -883,14 +876,28 @@ class VideoDetailController extends GetxController
     isQuerying = true;
     // ARM64 修改版：整个取流过程必须保证 isQuerying 一定被复位。
     try {
-      await _queryVideoUrl(fromReset, autoFullScreenFlag);
+      await _queryVideoUrl(fromReset, autoFullScreenFlag, retryCdn);
     } finally {
       isQuerying = false;
     }
   }
 
   @pragma('vm:prefer-inline')
-  Future<void> _queryVideoUrl(bool fromReset, bool autoFullScreenFlag) async {
+  Future<void> _queryVideoUrl(
+    bool fromReset,
+    bool autoFullScreenFlag,
+    bool retryCdn,
+  ) async {
+    final failedVideo = retryCdn ? videoUrl : null;
+    final failedAudio = retryCdn ? audioUrl : null;
+    String selectUrl(Iterable<String> urls, {bool isAudio = false}) {
+      return VideoUtils.getCdnUrl(
+        urls,
+        isAudio: isAudio,
+        failedUrl: isAudio ? failedAudio : failedVideo,
+      );
+    }
+
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
@@ -949,12 +956,12 @@ class VideoDetailController extends GetxController
             // TODO: refa
             final sb = StringBuffer('edl://!no_chapters;');
             for (var i in durl) {
-              final video = VideoUtils.getCdnUrl(i.playUrls);
+              final video = selectUrl(i.playUrls);
               sb.write('%${video.length}%$video,length=${i.length! / 1000};');
             }
             videoUrl = sb.toString();
           } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
+            videoUrl = selectUrl(durl.single.playUrls);
           }
 
           audioUrl = '';
@@ -1012,7 +1019,7 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
+      videoUrl = selectUrl(firstVideo.playUrls);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1021,7 +1028,7 @@ class VideoDetailController extends GetxController
           audioList,
           plPlayerController.cacheAudioQa,
         );
-        audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+        audioUrl = selectUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
         audioUrl = '';
@@ -1201,7 +1208,10 @@ class VideoDetailController extends GetxController
     if (isQuerying) return;
     _autoPlay.value = true;
     playedTime = plPlayerController.videoPlayerController?.state.position;
-    await queryVideoUrl(fromReset: true, autoFullScreenFlag: false);
+    await queryVideoUrl(
+      fromReset: true,
+      retryCdn: plPlayerController.isReconnecting,
+    );
   }
 
   Future<void> _queryPlayInfo() async {

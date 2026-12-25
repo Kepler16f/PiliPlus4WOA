@@ -21,13 +21,16 @@ import 'package:path/path.dart' as path;
 Future<VideoPlayerServiceHandler> initAudioService() {
   return AudioService.init(
     builder: VideoPlayerServiceHandler.new,
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.example.piliplus.audio',
+    config: AudioServiceConfig(
+      // audio_service_win forwards this channel ID to SMTC as AppMediaId.
+      androidNotificationChannelId: Platform.isWindows
+          ? 'Kepler16f.PiliPlus4WOA'
+          : 'com.example.piliplus.audio',
       androidNotificationChannelName: 'Audio Service ${Constants.appName}',
       androidNotificationOngoing: true,
       androidStopForegroundOnPause: true,
-      fastForwardInterval: Duration(seconds: 10),
-      rewindInterval: Duration(seconds: 10),
+      fastForwardInterval: const Duration(seconds: 10),
+      rewindInterval: const Duration(seconds: 10),
       androidNotificationChannelDescription: 'Media notification channel',
       androidNotificationIcon: 'drawable/ic_notification_icon',
     ),
