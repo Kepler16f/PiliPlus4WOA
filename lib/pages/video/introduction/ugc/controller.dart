@@ -80,6 +80,14 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
   final indexNotifier = ValueNotifier(null);
 
   @override
+  bool get hasEpisodes {
+    if (videoDetailCtr.isPlayAll) {
+      return videoDetailCtr.mediaList.length > 1;
+    }
+    return videoDetail.rawValue.hasSeasonOrParts;
+  }
+
+  @override
   void onInit() {
     super.onInit();
     final alwaysExpandIntroPanel = Pref.alwaysExpandIntroPanel;
@@ -424,6 +432,11 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                     pic: videoDetail.pic,
                     title: videoDetail.title,
                     uname: videoDetail.owner?.name,
+                    replyInfo: (
+                      oid: videoDetailCtr.aid,
+                      replyType: videoDetailCtr.videoType.replyType,
+                    ),
+                    mentionItem: videoDetail.owner?.mentionItem,
                   ),
                 );
               },

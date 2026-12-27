@@ -15,10 +15,9 @@ import 'package:PiliPlus/pages/member_opus/widgets/collection_item.dart';
 import 'package:PiliPlus/pages/member_opus/widgets/space_opus_item_grpc.dart';
 import 'package:PiliPlus/utils/grid.dart';
 import 'package:PiliPlus/utils/waterfall.dart';
+import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:waterfall_flow/waterfall_flow.dart'
-    hide SliverWaterfallFlowDelegateWithMaxCrossAxisExtent;
 
 class MemberOpus extends StatefulWidget {
   const MemberOpus({
@@ -137,16 +136,16 @@ class _MemberOpusState extends State<MemberOpus>
     );
   }
 
-  late final gridDelegate = SliverWaterfallFlowDelegateWithMaxCrossAxisExtent(
+  late final gridDelegate = SliverSimpleGridDelegateWithMaxCrossAxisExtent_(
     maxCrossAxisExtent: Grid.smallCardWidth,
-    mainAxisSpacing: Style.safeSpace,
-    crossAxisSpacing: Style.safeSpace,
   );
 
   Widget _buildBody(LoadingState<List<OpusFlowItem>?> loadingState) {
     switch (loadingState) {
       case Loading():
-        return SliverWaterfallFlow(
+        return SliverMasonryGrid(
+          mainAxisSpacing: Style.safeSpace,
+          crossAxisSpacing: Style.safeSpace,
           gridDelegate: gridDelegate,
           delegate: const SliverSingleChildDelegate(
             count: 10,
@@ -155,7 +154,9 @@ class _MemberOpusState extends State<MemberOpus>
         );
       case Success(:final response):
         if (response != null && response.isNotEmpty) {
-          final child = SliverWaterfallFlow(
+          final child = SliverMasonryGrid(
+            mainAxisSpacing: Style.safeSpace,
+            crossAxisSpacing: Style.safeSpace,
             gridDelegate: gridDelegate,
             delegate: SliverChildBuilderDelegate(
               (context, index) {

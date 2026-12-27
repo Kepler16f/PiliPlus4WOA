@@ -121,7 +121,7 @@ class ImageGridView extends StatelessWidget {
             sources: imgList,
             initIndex: index,
             quality: GlobalData().imgQuality,
-
+            hideSystemBar: false,
           ),
           enableDrag: false,
         );
@@ -182,8 +182,8 @@ class ImageGridView extends StatelessWidget {
             height: 42,
             onTap: () => PageUtils.launchURL(item.url),
             child: const Text('网页打开', style: TextStyle(fontSize: 14)),
-          )
-        else if (picArr.length > 1)
+          ),
+        if (picArr.length > 1)
           PopupMenuItem(
             height: 42,
             onTap: () =>

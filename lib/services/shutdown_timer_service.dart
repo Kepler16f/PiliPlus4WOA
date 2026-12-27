@@ -5,7 +5,6 @@ import 'dart:async' show Timer;
 import 'package:PiliPlus/models/common/enum_with_label.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/menu_row.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
-import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
@@ -82,7 +81,9 @@ class ShutdownTimerService {
       case .pause:
         late final player = PlPlayerController.instance;
         final isPlaying =
-            this.isPlaying?.call() ?? player?.playerStatus.isPlaying ?? false;
+            this.isPlaying?.call() ??
+            player?.playerStatus.value.isPlaying ??
+            false;
         if (isPlaying) {
           if (_waitUntilCompleted) {
             _isWaiting = true;
@@ -96,7 +97,7 @@ class ShutdownTimerService {
         if (_waitUntilCompleted) {
           final isPlaying =
               this.isPlaying?.call() ??
-              PlPlayerController.instance?.playerStatus.isPlaying ??
+              PlPlayerController.instance?.playerStatus.value.isPlaying ??
               false;
           if (isPlaying) {
             _isWaiting = true;

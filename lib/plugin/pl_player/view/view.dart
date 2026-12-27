@@ -152,32 +152,28 @@ class _ControlBarsBox extends StatelessWidget {
 
 class PLVideoPlayer extends StatefulWidget {
   const PLVideoPlayer({
-    required this.maxWidth,
-    required this.maxHeight,
     required this.plPlayerController,
     this.videoDetailController,
     this.introController,
     required this.headerControl,
+    required this.toolbarAnimCtr,
     this.bottomControl,
     this.danmuWidget,
     this.showEpisodes,
     this.showViewPoints,
-    this.fill = Colors.black,
     this.alignment = Alignment.center,
     super.key,
   });
 
-  final double maxWidth;
-  final double maxHeight;
   final PlPlayerController plPlayerController;
   final VideoDetailController? videoDetailController;
   final CommonIntroController? introController;
   final Widget headerControl;
+  final AnimationController toolbarAnimCtr;
   final Widget? bottomControl;
   final Widget? danmuWidget;
   final ugc.ShowEpisodes? showEpisodes;
   final VoidCallback? showViewPoints;
-  final Color fill;
   final Alignment alignment;
 
   @override
@@ -186,7 +182,7 @@ class PLVideoPlayer extends StatefulWidget {
 
 class _PLVideoPlayerState extends State<PLVideoPlayer>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  late AnimationController _animationController;
+  late final toolbarAnimCtr = widget.toolbarAnimCtr;
   late VideoController videoController;
   late final CommonIntroController introController = widget.introController!;
   PgcIntroController get pgcController => introController as PgcIntroController;
@@ -265,27 +261,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   void _onControlChanged(bool val) {
     final visible = val && !plPlayerController.controlsLock.value;
 
-    if ((widget.headerControl.key as GlobalKey<TimeBatteryMixin>).currentState
-        case final state?) {
-      if (state.mounted) {
-        state.getBatteryLevelIfNeeded();
-        state.provider
-          ?..startIfNeeded()
-          ..muted = !visible;
-        if (visible) {
-          state.startClock();
-        } else {
-          state.stopClock();
-        }
-      }
-    }
-
-    if (visible) {
-      _animationController.forward();
-    } else {
-      _animationController.reverse();
-    }
-
     if (widget.videoDetailController case final controller?) {
       if (controller.vttSubtitlesIndex.value != 0) {
         if (visible) {
@@ -329,10 +304,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
     _transformationController = TransformationController();
 
-    _animationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 100),
-    );
     videoController = plPlayerController.videoController!;
     if (Platform.isWindows && plPlayerController.brightness.value >= 0) {
       _brightnessValue.value = plPlayerController.brightness.value.clamp(
@@ -397,7 +368,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     }
 
     _doubleTapGestureRecognizer = DoubleTapGestureRecognizer()
-      ..onDoubleTapDown = _onDoubleTapDown;
+      ..onDoubleTapDown = PlatformUtils.isMobile ? _onDoubleTapDown : null
+      ..onDoubleTapUp = PlatformUtils.isMobile ? null : _onDoubleTapDown;
 
     _scaleGestureRecognizer = PlayerScaleGestureRecognizer(
       debugOwner: this,
@@ -572,7 +544,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     _scaleGestureRecognizer.dispose();
     _brightnessListener?.cancel();
     _controlsListener?.cancel();
-    _animationController.dispose();
     _transformationController.dispose();
     _removeDmAction();
     if (PlatformUtils.isMobile) {
@@ -1639,18 +1610,20 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   @override
   Widget build(BuildContext context) {
-    maxWidth = widget.maxWidth;
-    maxHeight = widget.maxHeight;
-    // 把「视频区域实际多大 + 设备像素比」告诉控制器：渲染表面按这个尺寸
-    // 降采样（PiP/小窗时不再按片源尺寸全量渲染回读，见 _applyVideoOutputSize）。
-    // 放在 build 里而不是 addPostFrameCallback：窗口尺寸变化必然伴随 build，
-    // 且 setDisplayBox 自己做了「没变就不下发」的短路。
-    if (PlatformUtils.isDesktop) {
-      plPlayerController.setDisplayBox(
-        Size(maxWidth, maxHeight),
-        MediaQuery.devicePixelRatioOf(context),
-      );
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        maxWidth = constraints.maxWidth;
+        maxHeight = constraints.maxHeight;
+        // 把「视频区域实际多大 + 设备像素比」告诉控制器：渲染表面按这个尺寸
+        // 降采样（PiP/小窗时不再按片源尺寸全量渲染回读，见 _applyVideoOutputSize）。
+        // 放在 build 里而不是 addPostFrameCallback：窗口尺寸变化必然伴随 build，
+        // 且 setDisplayBox 自己做了「没变就不下发」的短路。
+        if (PlatformUtils.isDesktop) {
+          plPlayerController.setDisplayBox(
+            Size(maxWidth, maxHeight),
+            MediaQuery.devicePixelRatioOf(context),
+          );
+        }
     final isFullScreen = this.isFullScreen;
     final primary = isFullScreen && colorScheme.isLight
         ? colorScheme.inversePrimary
@@ -1926,7 +1899,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                   children: [
                     AppBarAni(
                       isTop: true,
-                      controller: _animationController,
+                      toolbarAnimCtr: toolbarAnimCtr,
                       isFullScreen: isFullScreen,
                       removeSafeArea: plPlayerController.removeSafeArea,
                       child: plPlayerController.isDesktopPip
@@ -1939,15 +1912,14 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     ),
                     AppBarAni(
                       isTop: false,
-                      controller: _animationController,
+                      toolbarAnimCtr: toolbarAnimCtr,
                       isFullScreen: isFullScreen,
                       removeSafeArea: plPlayerController.removeSafeArea,
                       child:
                           widget.bottomControl ??
                           BottomControl(
-                            maxWidth: maxWidth,
                             isFullScreen: isFullScreen,
-                            animCtr: _animationController,
+                            toolbarAnimCtr: toolbarAnimCtr,
                             controller: plPlayerController,
                             videoDetailController: videoDetailController,
                             buildBottomControl: () => buildBottomControl(
@@ -2117,8 +2089,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         if (!isLive && plPlayerController.showSeekPreview)
           buildSeekPreviewWidget(
             plPlayerController,
-            maxWidth,
-            maxHeight,
+            () => Size(maxWidth, maxHeight),
             () => mounted,
           ),
 
@@ -2350,6 +2321,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       );
     }
     return child;
+      },
+    );
   }
 
   /// 片源宽高比（width / height），给 PlSimpleVideo 做兜底用。
@@ -2368,7 +2341,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       clipBehavior: .none,
       width: maxWidth,
       height: maxHeight,
-      color: widget.fill,
+      color: Colors.black,
       child: Obx(
         () => MouseInteractiveViewer(
           scaleEnabled: !plPlayerController.controlsLock.value,

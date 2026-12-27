@@ -31,6 +31,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
+import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
@@ -48,6 +49,7 @@ import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/box_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
+import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
@@ -271,6 +273,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     await WindowController.instance.beginTransition();
     try {
       isDesktopPip = false;
+      isFullScreen.value = false;
       setAlwaysOnTop(false, window: window);
       if (showWindowTitleBar) {
         window.titleBarStyle = nativeapi.TitleBarStyle.normal;
@@ -354,6 +357,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       }
 
       isDesktopPip = true;
+      isFullScreen.value = true;
     } catch (e) {
       Utils.reportError('pip: enterDesktopPip failed: $e', null);
     } finally {
@@ -2246,6 +2250,11 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     });
   }
 
+  void onSeekStart(int seekFrom) {
+    seekPosition.value = seekFrom;
+    isSeeking.value = true;
+  }
+
   void onSeekEnd() {
     if (seekToPos != null) {
       feedBack();
@@ -2490,7 +2499,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   double screenRatio = 0.0;
   bool isManualFS = true;
   late final FullScreenMode mode = Pref.fullScreenMode;
-  late final horizontalScreen = Pref.horizontalScreen;
+  late final horizontalScreen = GlobalData().horizontalScreen;
   late final removeSafeArea = Pref.removeSafeArea;
 
   Future<void>? changeOrientation({
@@ -2883,28 +2892,9 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
               SmartDialog.showToast('保存失败');
             }
           },
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: min(MediaQuery.widthOf(context) / 3, 350),
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      width: 5,
-                      color: ColorScheme.of(context).surface,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: RawImage(image: image),
-                  ),
-                ),
-              ),
-            ),
+          child: ScreenshotLayout(
+            color: ColorScheme.of(context).onInverseSurface,
+            child: RawImage(image: image),
           ),
         ),
       );

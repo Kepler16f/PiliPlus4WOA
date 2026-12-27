@@ -9,8 +9,7 @@ import 'package:win32/win32.dart' as kernel32;
 abstract final class DeviceUtils {
   static final int sdkInt = AndroidHelper.sdkInt();
 
-  /// 桌面端窗口的最小尺寸。实际使用时会按当前显示器工作区收敛。
-  static const desktopMinSize = nativeapi.Size(width: 400, height: 720);
+  static final isChromeOS = Platform.isAndroid && AndroidHelper.isChromeOS;
 
   static bool get isTablet {
     return size.shortestSide >= 600;
@@ -27,17 +26,21 @@ abstract final class DeviceUtils {
       ? 'pad'
       : 'phone';
 
-  // 上游 2.1.6（align app exit）：把「真退出」收敛到一个入口。
-  // Windows 上 exit(0) 会被 flutter_inappwebview 的残留句柄拖住（进程不退、
-  // 托盘图标还在），要显式 TerminateProcess；其余平台走 exit(0)。
-  // 见 https://github.com/pichillilorenzo/flutter_inappwebview/issues/2482
-  // 与 https://github.com/pichillilorenzo/flutter_inappwebview/issues/2512
   static void exitApp() {
     if (Platform.isWindows) {
+      // flutter_inappwebview
+      // 6.2.0-beta.2+ https://github.com/pichillilorenzo/flutter_inappwebview/issues/2482
+      // 6.1.5 https://github.com/pichillilorenzo/flutter_inappwebview/issues/2512#issuecomment-3031039587
       final hProcess = kernel32.GetCurrentProcess();
       kernel32.TerminateProcess(hProcess, 0);
     } else {
       exit(0);
     }
   }
+
+  // Linux 的 workArea 不含顶栏、窗口间隙与标题栏，固定 400×720 的最小
+  // 尺寸会把窗口顶出屏幕（Wayland 平铺合成器尤其明显）。其余平台维持原行为。
+  static nativeapi.Size get desktopMinSize => Platform.isLinux
+      ? const nativeapi.Size(width: 0, height: 0)
+      : const nativeapi.Size(width: 400, height: 720);
 }

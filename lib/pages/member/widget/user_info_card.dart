@@ -693,7 +693,7 @@ class UserInfoCard extends StatelessWidget {
                   child: CachedNetworkImage(
                     fit: .cover,
                     height: kHeaderHeight,
-
+                    gaplessPlayback: true,
                     alignment: Alignment(0.0, img.dy),
                     imageUrl: ImageUtils.thumbnailUrl(img.header),
                     fadeInDuration: const Duration(milliseconds: 120),
@@ -750,7 +750,7 @@ class UserInfoCard extends StatelessWidget {
           fit: .cover,
           alignment: alignment,
           height: kHeaderHeight,
-
+          gaplessPlayback: true,
           imageUrl: ImageUtils.thumbnailUrl(imgUrl),
           placeholder: (_, _) =>
               const SizedBox(width: .infinity, height: kHeaderHeight),
@@ -796,8 +796,8 @@ class UserInfoCard extends StatelessWidget {
           if (icon != null) ...[
             CachedNetworkImage(
               height: 20,
-
-
+              isCacheWidth: false,
+              gaplessPlayback: true,
               imageUrl: ImageUtils.thumbnailUrl(icon),
               fadeInDuration: .zero,
               fadeOutDuration: .zero,

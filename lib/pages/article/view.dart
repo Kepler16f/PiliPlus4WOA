@@ -24,6 +24,7 @@ import 'package:PiliPlus/pages/article/controller.dart';
 import 'package:PiliPlus/pages/article/widgets/article_ops.dart';
 import 'package:PiliPlus/pages/article/widgets/html_render.dart';
 import 'package:PiliPlus/pages/article/widgets/opus_content.dart';
+import 'package:PiliPlus/pages/article/widgets/sliver_to_box_adapter.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_page.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
 import 'package:PiliPlus/pages/dynamics_repost/view.dart';
@@ -79,6 +80,8 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
     with DynReplyLocateStateMixin {
   @override
   late final ArticleController controller;
+  @override
+  bool get isArticle => true;
 
   @override
   dynamic get arguments => {'id': controller.id};
@@ -400,6 +403,10 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
   }
 
   Widget _buildBottom() {
+    if (!controller.showDynActionBar) {
+      return fabButton;
+    }
+
     late final primary = colorScheme.primary;
     late final outline = colorScheme.outline;
     late final btnStyle = ButtonStyle(
@@ -554,6 +561,11 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
         pic: summary.cover,
         title: summary.title,
         uname: summary.author?.name,
+        replyInfo: (
+          oid: controller.oid,
+          replyType: controller.replyType,
+        ),
+        mentionItem: summary.author?.mentionItem,
         onSuccess: forward == null
             ? null
             : () {
@@ -579,9 +591,9 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
             final pic = pics[index];
             Widget child = CachedNetworkImage(
               width: .infinity,
-
+              gaplessPlayback: true,
               fit: pic.isLongPic == true ? .cover : null,
-              imageUrl: ImageUtils.thumbnailUrl(pic.url, 60),
+              imageUrl: ImageUtils.thumbnailUrl(pic.url, quality: 60),
               fadeInDuration: const Duration(milliseconds: 120),
               fadeOutDuration: const Duration(milliseconds: 120),
               placeholder: (_, _) => Image.asset(Assets.loading),
@@ -705,7 +717,7 @@ class _ArticlePageState extends CommonDynPageState<ArticlePage>
 
   @override
   Widget httpError({String? errMsg, VoidCallback? onReload}) {
-    return SliverToBoxAdapter(
+    return ArticleSliverToBoxAdapter(
       child: HttpError(
         isSliver: false,
         errMsg: errMsg,

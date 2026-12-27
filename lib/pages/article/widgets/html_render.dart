@@ -42,7 +42,7 @@ Widget htmlRender({
               ?.group(1);
           if (clazz?.contains('cut-off') == true || height != null) {
             return CachedNetworkImage(
-
+              gaplessPlayback: true,
               height: height != null ? double.parse(height) : null,
               imageUrl: ImageUtils.thumbnailUrl(imgUrl),
               fit: .contain,
@@ -53,8 +53,8 @@ Widget htmlRender({
             return CachedNetworkImage(
               width: size,
               height: size,
-
-              imageUrl: ImageUtils.thumbnailUrl(imgUrl, 60),
+              gaplessPlayback: true,
+              imageUrl: ImageUtils.thumbnailUrl(imgUrl, quality: 60),
               fadeInDuration: const Duration(milliseconds: 120),
               fadeOutDuration: const Duration(milliseconds: 120),
               placeholder: (context, url) => Image.asset(Assets.loading),
@@ -68,8 +68,8 @@ Widget htmlRender({
             child: fromHero(
               tag: imgUrl,
               child: CachedNetworkImage(
-
-                imageUrl: ImageUtils.thumbnailUrl(imgUrl, 60),
+                gaplessPlayback: true,
+                imageUrl: ImageUtils.thumbnailUrl(imgUrl, quality: 60),
                 fadeInDuration: const Duration(milliseconds: 120),
                 fadeOutDuration: const Duration(milliseconds: 120),
                 placeholder: (context, url) => Image.asset(Assets.loading),

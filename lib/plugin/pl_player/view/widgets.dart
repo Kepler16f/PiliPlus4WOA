@@ -55,8 +55,7 @@ const _kBarMargin = 20.0;
 
 Widget buildSeekPreviewWidget(
   PlPlayerController plPlayerController,
-  double maxWidth,
-  double maxHeight,
+  ValueGetter<Size> getSize,
   ValueGetter<bool> isMounted,
 ) {
   return Obx(
@@ -66,6 +65,10 @@ Widget buildSeekPreviewWidget(
       }
 
       try {
+        final size = getSize();
+        final maxWidth = size.width;
+        final maxHeight = size.height;
+
         final data = plPlayerController.videoShot!.data;
 
         final double scale = PlatformUtils.isDesktop
@@ -261,8 +264,6 @@ class _VideoShotImageState extends State<VideoShotImage> {
     );
   }
 
-  static const int _kMaxPreviewCacheEntries = 4;
-
   void _loadImg() {
     final url = widget.url;
     _image = widget.imageCache[url];
@@ -274,35 +275,16 @@ class _VideoShotImageState extends State<VideoShotImage> {
         if (image != null) {
           if (widget.isMounted()) {
             widget.imageCache[url] = image;
-            _prunePreviewCache(widget.url);
-            if (mounted && widget.url == url) {
-              _image = image;
-              _initSizeIfNeeded();
-              setState(() {});
-            }
-          } else {
-            widget.imageCache.remove(url);
-            image.dispose();
+          }
+          if (mounted) {
+            _image = image;
+            _initSizeIfNeeded();
+            setState(() {});
           }
         } else {
           widget.imageCache.remove(url);
         }
       });
-    }
-  }
-
-  void _prunePreviewCache(String activeUrl) {
-    if (widget.imageCache.length <= _kMaxPreviewCacheEntries) return;
-    final staleKeys = <String>[];
-    var excess = widget.imageCache.length - _kMaxPreviewCacheEntries;
-    for (final key in widget.imageCache.keys) {
-      if (excess <= 0) break;
-      if (key == activeUrl) continue;
-      staleKeys.add(key);
-      excess--;
-    }
-    for (final key in staleKeys) {
-      widget.imageCache.remove(key)?.dispose();
     }
   }
 
@@ -450,7 +432,6 @@ class _VideoTime extends LeafRenderObjectWidget {
     covariant _RenderVideoTime renderObject,
   ) {
     renderObject
-      ..setFontSize(MediaQuery.textScalerOf(context).scale(_fontSize))
       ..position = position
       ..duration = duration;
   }
@@ -458,27 +439,18 @@ class _VideoTime extends LeafRenderObjectWidget {
 
 class _RenderVideoTime extends RenderBox {
   _RenderVideoTime({
-    required this.fontSize,
+    required this._fontSize,
     required this._position,
     required this._duration,
   });
 
-  double fontSize;
-
-  void setFontSize(double value) {
-    if (fontSize == value) return;
-    fontSize = value;
-    _cache?.dispose();
-    _cache = null;
-    markNeedsLayout();
-    markNeedsPaint();
-  }
+  final double _fontSize;
 
   String _duration;
   set duration(String value) {
     if (_duration == value) return;
     _duration = value;
-    final paragraph = _buildParagraph(_durationColor, _duration, fontSize);
+    final paragraph = _buildParagraph(_durationColor, _duration, _fontSize);
     if (paragraph.maxIntrinsicWidth != _cache?.maxIntrinsicWidth) {
       markNeedsLayout();
     } else {
@@ -532,7 +504,7 @@ class _RenderVideoTime extends RenderBox {
     final paragraph = _cache ??= _buildParagraph(
       _durationColor,
       _duration,
-      fontSize,
+      _fontSize,
     );
     return Size(paragraph.maxIntrinsicWidth, paragraph.height * 2);
   }
@@ -552,7 +524,7 @@ class _RenderVideoTime extends RenderBox {
 
   @override
   void paint(PaintingContext context, ui.Offset offset) {
-    final para = _buildParagraph(_positionColor, _position, fontSize);
+    final para = _buildParagraph(_positionColor, _position, _fontSize);
     context.canvas
       ..drawParagraph(
         para,

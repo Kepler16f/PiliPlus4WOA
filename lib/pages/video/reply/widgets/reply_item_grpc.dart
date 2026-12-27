@@ -407,8 +407,8 @@ class ReplyItemGrpc extends StatelessWidget {
     if (GlobalData().showMedal && garb.hasCardImage()) {
       garbWidget = CachedNetworkImage(
         height: kReplyGarbHeight,
-
-
+        isCacheWidth: false,
+        gaplessPlayback: true,
         imageUrl: ImageUtils.safeThumbnailUrl(garb.cardImage),
       );
       if (garb.hasCardNumber()) {
@@ -847,7 +847,7 @@ class ReplyItemGrpc extends StatelessWidget {
           WidgetSpan(
             child: CachedNetworkImage(
               height: 19,
-
+              isCacheWidth: false,
               color: colorScheme.primary,
               imageUrl: ImageUtils.thumbnailUrl(url.prefixIcon),
             ),

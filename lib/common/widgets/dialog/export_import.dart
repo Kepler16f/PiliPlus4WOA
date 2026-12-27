@@ -8,7 +8,6 @@ import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/utils/config_archive.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/extension/file_ext.dart';
-
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_utils.dart';
@@ -19,7 +18,6 @@ import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_navigation/src/extension_navigation.dart';
-import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:re_highlight/languages/json.dart';
 import 'package:re_highlight/re_highlight.dart';
@@ -40,9 +38,8 @@ void exportToLocalFile({
   StorageUtils.saveBytes2File(
     name:
         'piliplus_${localFileName()}_'
-        '${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}.json',
+        '${DateFormatUtils.only0_9.format(DateTime.now())}.json',
     bytes: res,
-    allowedExtensions: const ['json'],
   );
 }
 
@@ -218,8 +215,6 @@ Future<void> _exportAllDataToArchive() async {
       '${DateFormatUtils.only0_9.format(DateTime.now())}.zip';
   if (PlatformUtils.isDesktop) {
     final path = await FilePicker.saveFile(
-      allowedExtensions: const ['zip'],
-      type: FileType.custom,
       fileName: name,
       bytes: Uint8List(0),
     );
@@ -246,8 +241,6 @@ Future<void> _exportAllDataToArchive() async {
       return;
     }
     final path = await FilePicker.saveFile(
-      allowedExtensions: const ['zip'],
-      type: FileType.custom,
       fileName: name,
       bytes: out.getBytes(),
     );

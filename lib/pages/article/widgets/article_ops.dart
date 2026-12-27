@@ -59,10 +59,10 @@ class ArticleOpus extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: Style.mdRadius,
                       child: CachedNetworkImage(
-
+                        gaplessPlayback: true,
                         imageUrl: ImageUtils.thumbnailUrl(
                           card.url,
-                          60,
+                          quality: 60,
                         ),
                       ),
                     ),

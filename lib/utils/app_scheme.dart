@@ -21,7 +21,6 @@ import 'package:PiliPlus/pages/subscription_detail/view.dart';
 import 'package:PiliPlus/pages/video/reply_reply/view.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/desktop/window_controller.dart';
-
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/parse_string.dart';
@@ -868,7 +867,7 @@ abstract final class PiliScheme {
           showVoteDialog(
             Get.context!,
             voteId,
-            parseIntOrNull(dynamicId),
+            dynamicId: parseIntOrNull(dynamicId),
           );
           return true;
         }

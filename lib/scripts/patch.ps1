@@ -75,7 +75,9 @@ $TextPainterPatch = "lib/scripts/text_painter.patch"
 
 $SliverPatch = "lib/scripts/sliver.patch"
 
-$RefreshIndicatorPatch = "lib/scripts/refresh_indicator.patch"
+$HeroPatch = "lib/scripts/hero.patch"
+
+$DoubleTapGesturePatch = "lib/scripts/double_tap_gesture.patch"
 
 $MediaQueryPatch = "lib/scripts/media_query.patch"
 
@@ -102,7 +104,8 @@ $patches = @($ModalBarrierPatch, $TextSelectionPatch, $MouseCursorPatch,
             $SelectableRegionPatch, $EditableTextPatch, $TextFieldPatch,
             $ScrollPositionPatch, $ScrollablePatch, $ScrollableGesturePatch,
             $DraggableScrollableSheetPatch, $ScaffoldPatch, $TextPatch,
-            $TextPainterPatch, $SliverPatch, $RefreshIndicatorPatch, $MediaQueryPatch,
+            $TextPainterPatch, $SliverPatch, $DoubleTapGesturePatch,
+            $MediaQueryPatch, $HeroPatch,
             "lib/scripts/sliver_list.patch", "lib/scripts/sliver_persistent_header.patch")
 
 foreach ($pick in $picks) {
@@ -158,7 +161,7 @@ $TextFieldPatchMaterial = "lib/scripts/material/text_field.patch"
 
 $ScaffoldPatchMaterial = "lib/scripts/material/scaffold.patch"
 
-$RefreshIndicatorPatchMaterial = "lib/scripts/material/refresh_indicator.patch"
+$HeroControllerPatchMaterial = "lib/scripts/material/hero_controller.patch"
 
 $TabsPatchMaterial = "lib/scripts/material/tabs.patch"
 
@@ -166,8 +169,9 @@ $TabsPatchMaterial = "lib/scripts/material/tabs.patch"
 # bottom_sheet_android / bottom_sheet_ios_flutter_material 两个补丁不参与，
 # 数组与上游 Windows 分支保持一致。
 $patches_material = @($ModalBarrierPatchMaterial, $NavigationDrawerPatchMaterial, $PopupMenuPatchMaterial,
-                    $FABPatchMaterial, $TextFieldPatchMaterial, $ScaffoldPatchMaterial, $RefreshIndicatorPatchMaterial,
-                    $TabsPatchMaterial, "lib/scripts/material/app_bar.patch",
+                    $FABPatchMaterial, $TextFieldPatchMaterial, $ScaffoldPatchMaterial,
+                    $TabsPatchMaterial, $HeroControllerPatchMaterial,
+                    "lib/scripts/material/app_bar.patch",
                     "lib/scripts/material/flexible_space_bar.patch")
 
 # 解析当前 workspace 的依赖后，再通过 package_config 定位补丁目标。
@@ -199,9 +203,10 @@ if (-not (Test-Path -LiteralPath $MaterialUiDir)) {
 
 Write-Host "material_ui dir: $MaterialUiDir"
 
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Get-ChildItem -Path "$env:GITHUB_WORKSPACE/lib/scripts/material" -Filter *.patch | ForEach-Object {
-    (Get-Content $_.FullName -Raw) -replace "`r`n", "`n" |
-        Set-Content -NoNewline $_.FullName
+    $norm = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText($_.FullName, $norm, $utf8NoBom)
 }
 
 cd $MaterialUiDir
@@ -224,8 +229,8 @@ foreach ($patch in $patches_material) {
 # SliverPersistentHeaderDelegate.build gains an optional childExtent parameter.
 $cupertinoDir = Get-PackageDirectory "cupertino_ui"
 $navPatch = Join-Path $env:GITHUB_WORKSPACE "lib/scripts/cupertino/nav_bar.patch"
-(Get-Content -LiteralPath $navPatch -Raw) -replace "`r`n", "`n" |
-    Set-Content -NoNewline -LiteralPath $navPatch
+$navPatchNorm = [System.IO.File]::ReadAllText($navPatch, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText($navPatch, $navPatchNorm, $utf8NoBom)
 Push-Location $cupertinoDir
 try {
     git apply --reverse --check $navPatch 2>$null
@@ -243,8 +248,8 @@ if (-not (Test-Path -LiteralPath $CanvasDanmakuDir)) {
 }
 Write-Host "canvas_danmaku dir: $CanvasDanmakuDir"
 $CanvasDanmakuPatch = Join-Path $env:GITHUB_WORKSPACE "lib/scripts/canvas_danmaku.patch"
-(Get-Content -LiteralPath $CanvasDanmakuPatch -Raw) -replace "`r`n", "`n" |
-    Set-Content -LiteralPath $CanvasDanmakuPatch -NoNewline
+$cdPatchNorm = [System.IO.File]::ReadAllText($CanvasDanmakuPatch, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText($CanvasDanmakuPatch, $cdPatchNorm, $utf8NoBom)
 
 Push-Location $CanvasDanmakuDir
 try {

@@ -172,7 +172,7 @@ class DetailItem extends StatelessWidget {
 
     final Widget cover;
     double? cacheWidth, cacheHeight;
-    if (entry.pageData?.cacheWidth ?? false) {
+    if (entry.pageData?.isCacheWidth ?? false) {
       cacheWidth = 160;
     } else {
       cacheHeight = 110;
@@ -195,7 +195,7 @@ class DetailItem extends StatelessWidget {
         src: entry.cover,
         width: 160,
         height: 100,
-        isCacheWidth: entry.pageData?.cacheWidth ?? true,
+        isCacheWidth: entry.pageData?.isCacheWidth ?? true,
       );
     }
 
@@ -212,12 +212,16 @@ class DetailItem extends StatelessWidget {
             return;
           }
           if (entry.isCompleted) {
+            if (entry.audioOnly) {
+              entry.toAudioPage();
+              return;
+            }
             await PageUtils.toVideoPage(
               aid: entry.avid,
               cid: cid!,
               cover: entry.cover,
               title: entry.showTitle,
-              isVertical: entry.pageData?.isVertical ?? false,
+              dimension: entry.pageData?.dimension,
               extraArguments: {
                 'sourceType': SourceType.file,
                 'entry': entry,

@@ -11,14 +11,17 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
-              body: DanmakuScreen<void>(
-                createdController: (c) => controller = c,
-                option: const DanmakuOption(
-                  fontSize: 16,
-                  duration: 6,
-                  area: 1.0,
+              body: SizedBox(
+                width: 500,
+                height: 280,
+                child: DanmakuScreen<void>(
+                  createdController: (c) => controller = c,
+                  option: const DanmakuOption(
+                    fontSize: 16,
+                    duration: 6,
+                    area: 1.0,
+                  ),
                 ),
-                size: const Size(500, 280),
               ),
             ),
           ),
@@ -71,14 +74,17 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
-              body: DanmakuScreen<void>(
-                createdController: (c) => controller = c,
-                option: const DanmakuOption(
-                  fontSize: 16,
-                  duration: 4,
-                  area: 1.0,
+              body: SizedBox(
+                width: 500,
+                height: 280,
+                child: DanmakuScreen<void>(
+                  createdController: (c) => controller = c,
+                  option: const DanmakuOption(
+                    fontSize: 16,
+                    duration: 4,
+                    area: 1.0,
+                  ),
                 ),
-                size: const Size(500, 280),
               ),
             ),
           ),
@@ -88,7 +94,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
 
         final customPaintsBefore = tester
-            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .widgetList<CustomPaint>(
+              find.byWidgetPredicate((w) => w is CustomPaint),
+            )
             .map((w) => w.painter)
             .toList();
         final item = controller.scrollDanmaku.expand((t) => t).first;
@@ -100,7 +108,9 @@ void main() {
         }
 
         final customPaintsAfter = tester
-            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .widgetList<CustomPaint>(
+              find.byWidgetPredicate((w) => w is CustomPaint),
+            )
             .map((w) => w.painter)
             .toList();
 
@@ -134,17 +144,20 @@ void main() {
             home: Scaffold(
               body: ValueListenableBuilder<Size>(
                 valueListenable: sizeNotifier,
-                builder: (context, size, _) => DanmakuScreen<void>(
-                  createdController: (c) => controller = c,
-                  option: const DanmakuOption(
-                    fontSize: 18,
-                    duration: 5,
-                    staticDuration: 2,
-                    scrollFixedVelocity: true,
-                    massiveMode: true,
-                    area: 1.0,
+                builder: (context, size, _) => SizedBox(
+                  width: size.width,
+                  height: size.height,
+                  child: DanmakuScreen<void>(
+                    createdController: (c) => controller = c,
+                    option: const DanmakuOption(
+                      fontSize: 18,
+                      duration: 5,
+                      staticDuration: 2,
+                      scrollFixedVelocity: true,
+                      massiveMode: true,
+                      area: 1.0,
+                    ),
                   ),
-                  size: size,
                 ),
               ),
             ),

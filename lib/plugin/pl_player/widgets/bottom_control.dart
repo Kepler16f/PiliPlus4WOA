@@ -12,26 +12,22 @@ import 'package:material_ui/material_ui.dart';
 class BottomControl extends StatelessWidget {
   const BottomControl({
     super.key,
-    required this.maxWidth,
     required this.isFullScreen,
-    required this.animCtr,
+    required this.toolbarAnimCtr,
     required this.controller,
     required this.buildBottomControl,
     required this.videoDetailController,
   });
 
-  final double maxWidth;
   final bool isFullScreen;
-  final AnimationController animCtr;
+  final AnimationController toolbarAnimCtr;
   final PlPlayerController controller;
   final ValueGetter<Widget> buildBottomControl;
   final VideoDetailController videoDetailController;
 
   void onDragStart(ThumbDragDetails duration) {
     feedBack();
-    controller
-      ..position.value = duration.seconds
-      ..isSeeking.value = true;
+    controller.onSeekStart(duration.seconds);
   }
 
   void onDragUpdate(ThumbDragDetails duration) {
@@ -41,7 +37,7 @@ class BottomControl extends StatelessWidget {
         controller.hoverDx = duration.localPosition.dx;
       }
     }
-    controller.position.value = duration.seconds;
+    controller.seekPosition.value = duration.seconds;
   }
 
   void onSeek(int milliseconds) {
@@ -53,7 +49,7 @@ class BottomControl extends StatelessWidget {
   }
 
   void _onHover(double dx, int seconds) {
-    if (animCtr.isAnimating) return;
+    if (toolbarAnimCtr.isAnimating) return;
     if (controller.isSeeking.rawValue) return;
     controller
       ..hoverDx = dx
@@ -85,7 +81,7 @@ class BottomControl extends StatelessWidget {
         !controller.isFileSource;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+      padding: const .symmetric(horizontal: 10, vertical: 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -100,7 +96,7 @@ class BottomControl extends StatelessWidget {
                   children: [
                     Obx(
                       () => ProgressBar(
-                        progress: controller.position.value,
+                        progress: controller.progress,
                         buffered: controller.buffered.value,
                         total: controller.duration.value,
                         progressBarColor: primary,

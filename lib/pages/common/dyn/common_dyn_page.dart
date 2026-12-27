@@ -11,6 +11,7 @@ import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, MainListReply;
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/common/enum_with_label.dart';
+import 'package:PiliPlus/pages/article/widgets/sliver_list.dart';
 import 'package:PiliPlus/pages/common/dyn/common_dyn_controller.dart';
 import 'package:PiliPlus/pages/common/dyn/dyn_layout.dart';
 import 'package:PiliPlus/pages/common/fab_mixin.dart';
@@ -96,6 +97,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
         ReplyFooterMixin<T, MainListReply> {
   @override
   CommonDynController get controller;
+  bool get isArticle => false;
 
   bool get horizontalPreview => !isPortrait && controller.horizontalPreview;
 
@@ -173,8 +175,9 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
           if (hasVote) {
             count++;
           }
-          return SliverList.builder(
+          return ArticleSliverList.builder(
             itemCount: count,
+            isArticle: isArticle,
             itemBuilder: (context, index) {
               if (hasVote) {
                 if (index == 0) {
@@ -192,7 +195,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
           );
         }
 
-        final child = HttpError(
+        final child = httpError(
           errMsg: '还没有评论',
           onReload: controller.onReload,
         );
@@ -208,7 +211,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
         }
         return child;
       case Error(:final errMsg):
-        return HttpError(
+        return httpError(
           errMsg: errMsg,
           onReload: controller.onReload,
         );
@@ -331,11 +334,6 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
     icon: const Icon(CustomIcons.splitscreen_rotate_90, size: 19),
   );
 
-  FloatingActionButtonLocation get floatingActionButtonLocation =>
-      controller.showDynActionBar
-      ? const ActionBarLocation()
-      : const NoBottomPaddingFabLocation();
-
   Widget get fabButton => ViewSafeArea.fab(
     minRight: kFloatingActionButtonMargin,
     minBottom: kFloatingActionButtonMargin,
@@ -351,6 +349,7 @@ mixin CommonDynPageMixin<T extends StatefulWidget>
           null,
           oid: controller.oid,
           replyType: controller.replyType,
+          mentionItem: controller.mentionItem,
         );
       } catch (_) {}
     },

@@ -383,8 +383,8 @@ class OpusContent extends StatelessWidget {
               if (pics.length == 1) {
                 final pic = pics.first;
                 Widget child = CachedNetworkImage(
-
-                  imageUrl: ImageUtils.thumbnailUrl(pic.url!, 60),
+                  gaplessPlayback: true,
+                  imageUrl: ImageUtils.thumbnailUrl(pic.url!, quality: 60),
                   fadeInDuration: const Duration(milliseconds: 120),
                   fadeOutDuration: const Duration(milliseconds: 120),
                   placeholder: (_, _) => Image.asset(Assets.loading),
@@ -448,8 +448,8 @@ class OpusContent extends StatelessWidget {
                 return CachedNetworkImage(
                   fit: .contain,
                   height: height,
-
-
+                  isCacheWidth: height != null,
+                  gaplessPlayback: true,
                   imageUrl: ImageUtils.thumbnailUrl(pic.url!),
                 );
               } else {
@@ -1317,7 +1317,7 @@ Widget moduleBlockedItem(
         ? null
         : CachedNetworkImage(
             fit: .contain,
-
+            gaplessPlayback: true,
             imageUrl: ImageUtils.thumbnailUrl(
               isDarkMode ? icon.imgDark : icon.imgDay,
             ),
@@ -1367,8 +1367,8 @@ Widget moduleBlockedItem(
                 if (button.icon?.isNotEmpty == true)
                   CachedNetworkImage(
                     height: 16,
-
-
+                    isCacheWidth: false,
+                    gaplessPlayback: true,
                     color: Colors.white,
                     imageUrl: ImageUtils.safeThumbnailUrl(button.icon),
                   ),

@@ -802,7 +802,7 @@ class ChatItem extends StatelessWidget {
     Widget child = ClipRRect(
       borderRadius: Style.mdRadius,
       child: CachedNetworkImage(
-
+        gaplessPlayback: true,
         imageUrl: ImageUtils.thumbnailUrl(content['pic_url']),
       ),
     );

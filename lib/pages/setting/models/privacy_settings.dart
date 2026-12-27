@@ -7,20 +7,12 @@ import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/api_type.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' hide StatefulBuilder;
 
 List<SettingsModel> get privacySettings => [
   NormalModel(
-    onTap: (context, setState) {
-      // 本项目保留：未登录时提示，不直接进黑名单页
-      if (!Accounts.main.isLogin) {
-        SmartDialog.showToast('登录后查看');
-        return;
-      }
-      Get.toNamed('/blackListPage');
-    },
+    onTap: (context, setState) => Get.toNamed('/blackListPage'),
     title: '黑名单管理',
     subtitle: '已拉黑用户',
     leading: const Icon(Icons.block),

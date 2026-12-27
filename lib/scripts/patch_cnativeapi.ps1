@@ -60,7 +60,19 @@ if (-not (Test-Path -LiteralPath $wmWinPath)) {
 Write-Host "cnativeapi window_manager_windows.cpp: $wmWinPath"
 
 $state = Get-Normalized $wmWinPath
-if ($state.text.Contains("ScheduleOcclusionRefresh()") -and $state.text.Contains("FindCurrentWindowCandidates")) {
+$hasNoLocationChangeHook = -not $state.text.Contains("{EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE}")
+$hasMoveSizeEndHook = $state.text.Contains("{EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND}")
+$hasCurrentWindowCandidates = $state.text.Contains("FindCurrentWindowCandidates")
+$hasOwnProcessGetAll = $state.text.Contains("IsOwnProcessWindow(hwnd) && IsWindowVisible(hwnd)")
+if ($hasNoLocationChangeHook -and $hasMoveSizeEndHook -and $hasCurrentWindowCandidates -and $hasOwnProcessGetAll) {
+    if ($state.text.Contains("ScheduleOcclusionRefreshLocked()")) {
+        Write-Host "patch_cnativeapi.ps1: native fixes verified (PR #97/#95 built into cnativeapi >=0.6.x)"
+    } else {
+        Write-Host "patch_cnativeapi.ps1: already applied"
+    }
+    exit 0
+}
+if ($state.text.Contains("ScheduleOcclusionRefresh()") -and $hasCurrentWindowCandidates) {
     Write-Host "patch_cnativeapi.ps1: already applied"
     exit 0
 }

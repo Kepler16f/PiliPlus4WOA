@@ -24,8 +24,7 @@ class VideoCardVMemberHome extends StatelessWidget {
     String? goto = videoItem.goto;
     switch (goto) {
       case 'bangumi':
-        PageUtils.viewPgc(epId: int.tryParse(videoItem.param ?? ''));
-
+        PageUtils.viewPgc(epId: .parse(videoItem.param!));
         break;
 
       case 'av':
@@ -53,16 +52,12 @@ class VideoCardVMemberHome extends StatelessWidget {
           }
         }
         if (cid != null) {
-          final isVertical =
-              dimension?.isVertical ??
-              videoItem.uri?.isVerticalFromUri ??
-              false;
           PageUtils.toVideoPage(
             bvid: bvid,
             cid: cid,
             cover: videoItem.cover,
             title: videoItem.title,
-            isVertical: isVertical,
+            dimension: dimension ?? videoItem.uri?.dimension,
           );
         }
         break;

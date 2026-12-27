@@ -131,6 +131,29 @@ class PlayerFocus extends StatelessWidget {
       return true;
     }
 
+    if (key == .arrowLeft) {
+      if (!plPlayerController.isLive) {
+        if (event is KeyDownEvent) {
+          if (hasPlayer) {
+            plPlayerController
+              ..hidePreviewIfNeeded()
+              ..seekPosition.value = plPlayerController.position.value
+              ..longPressTimer?.cancel()
+              ..longPressTimer = Timer.periodic(
+                const Duration(milliseconds: 200),
+                plPlayerController.multiBackwardStart,
+              );
+          }
+        } else if (event is KeyUpEvent) {
+          plPlayerController.cancelLongPressTimer();
+          if (hasPlayer) {
+            plPlayerController.multiBackwardEnd();
+          }
+        }
+      }
+      return true;
+    }
+
     if (key == LogicalKeyboardKey.arrowRight) {
       if (!plPlayerController.isLive) {
         if (event is KeyDownEvent) {
@@ -154,31 +177,6 @@ class PlayerFocus extends StatelessWidget {
                 plPlayerController.fastForBackwardDuration,
               );
             }
-          }
-        }
-      }
-      return true;
-    }
-
-    // 长按左方向键持续后退（上游 #3379）：按住时每一拍把目标位置往后挪一段，
-    // 松手时一次性跳过去；轻点一下仍然只退固定步长。
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      if (!plPlayerController.isLive) {
-        if (event is KeyDownEvent) {
-          if (hasPlayer) {
-            plPlayerController
-              ..hidePreviewIfNeeded()
-              ..seekPosition.value = plPlayerController.position.value
-              ..longPressTimer?.cancel()
-              ..longPressTimer = Timer.periodic(
-                const Duration(milliseconds: 200),
-                plPlayerController.multiBackwardStart,
-              );
-          }
-        } else if (event is KeyUpEvent) {
-          plPlayerController.cancelLongPressTimer();
-          if (hasPlayer) {
-            plPlayerController.multiBackwardEnd();
           }
         }
       }
@@ -243,7 +241,7 @@ class PlayerFocus extends StatelessWidget {
           return true;
 
         case LogicalKeyboardKey.keyS:
-          if (hasPlayer && isFullScreen) {
+          if (hasPlayer && (isFullScreen || plPlayerController.isDesktopPip)) {
             plPlayerController.takeScreenshot();
           }
           return true;

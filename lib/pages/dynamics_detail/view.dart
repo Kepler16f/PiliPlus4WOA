@@ -466,6 +466,10 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
   }
 
   Widget _buildBottom() {
+    if (!controller.showDynActionBar) {
+      return fabButton;
+    }
+
     final primary = colorScheme.primary;
     final outline = colorScheme.outline;
     final btnStyle = ButtonStyle(
@@ -553,6 +557,12 @@ class _DynamicDetailPageState extends CommonDynPageMultiState<DynamicDetailPage>
                                       btnContext.refresh();
                                     }
                                   },
+                                  replyInfo: (
+                                    oid: controller.oid,
+                                    replyType: controller.replyType,
+                                  ),
+                                  mentionItem:
+                                      dynItem.modules.moduleAuthor?.mentionItem,
                                 ),
                               ),
                             );

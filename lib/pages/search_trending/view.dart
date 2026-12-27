@@ -18,6 +18,7 @@ import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart' hide ListTile;
+import 'package:piliplus_share/resize_image/image.dart';
 
 const _kMaxExtent = 640.0;
 const _kHeaderRatio = 1125 / 528;
@@ -101,7 +102,7 @@ class _SearchTrendingPageState extends State<SearchTrendingPage> {
                         onScrollRatioChanged: _scrollRatio.call,
                         child: AspectRatio(
                           aspectRatio: _kHeaderRatio,
-                          child: Image.asset(
+                          child: ResizedImage.asset(
                             filterQuality: .low,
                             Assets.trendingBanner,
                             gaplessPlayback: true,
@@ -174,8 +175,8 @@ class _SearchTrendingPageState extends State<SearchTrendingPage> {
                       const SizedBox(width: 4),
                       CachedNetworkImage(
                         height: 16,
-
-
+                        isCacheWidth: false,
+                        gaplessPlayback: true,
                         imageUrl: ImageUtils.thumbnailUrl(item.icon!),
                       ),
                     ] else if (item.showLiveIcon == true) ...[

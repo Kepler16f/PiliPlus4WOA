@@ -214,6 +214,10 @@ class PgcIntroController extends CommonIntroController {
                     pic: pgcItem.cover,
                     title: '${pgcItem.title}\n${item.showTitle}',
                     uname: '',
+                    replyInfo: (
+                      oid: videoDetailCtr.aid,
+                      replyType: videoDetailCtr.videoType.replyType,
+                    ),
                   ),
                 );
               },
@@ -381,6 +385,9 @@ class PgcIntroController extends CommonIntroController {
 
   @override
   bool get canNextPlay => _canMoveEpisode(1);
+
+  @override
+  bool get hasEpisodes => episodes.length > 1;
 
   @override
   bool prevPlay() {

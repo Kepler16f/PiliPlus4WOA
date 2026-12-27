@@ -15,7 +15,7 @@ class NetworkImgLayer extends StatelessWidget {
     required double this.height,
     this.type = .def,
     this.fadeInDuration = const Duration(milliseconds: 120),
-    this.quality = 1,
+    this.quality = 10,
     this.borderRadius = Style.mdRadius,
     this.placeHolder,
     this.fit = .cover,
@@ -28,7 +28,7 @@ class NetworkImgLayer extends StatelessWidget {
     required this.src,
     this.type = .def,
     this.fadeInDuration = const Duration(milliseconds: 120),
-    this.quality = 1,
+    this.quality = 10,
     this.borderRadius = Style.mdRadius,
     this.placeHolder,
     this.fit = .cover,
@@ -77,18 +77,18 @@ class NetworkImgLayer extends StatelessWidget {
     required bool isAvatar,
   }) {
     return CachedNetworkImage(
-      memCacheWidth: isCacheWidth ? width?.cacheSize(context) : null,
-      memCacheHeight: isCacheWidth ? null : height?.cacheSize(context),
-      imageUrl: ImageUtils.thumbnailUrl(src, quality),
+      gaplessPlayback: true,
+      isCacheWidth: isCacheWidth,
+      imageUrl: ImageUtils.thumbnailUrl(src, quality: quality),
       width: width,
       height: height,
       fit: fit,
       alignment: alignment,
       fadeInDuration: fadeInDuration,
       filterQuality: .low,
-      placeholder: (_, _) =>
-          placeHolder?.call() ??
-          _placeholder(context, isEmote: isEmote, isAvatar: isAvatar),
+      placeholder: (_, _) => placeHolder != null
+          ? placeHolder!()
+          : _placeholder(context, isEmote: isEmote, isAvatar: isAvatar),
       errorBuilder: (_, _, _) =>
           _placeholder(context, isEmote: isEmote, isAvatar: isAvatar),
       colorBlendMode: reduce ? .modulate : null,

@@ -130,6 +130,7 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
                     null,
                     oid: controller.videoCtr.aid,
                     replyType: controller.replyType,
+                    mentionItem: controller.mentionItem,
                   );
                 },
                 tooltip: '发表评论',
