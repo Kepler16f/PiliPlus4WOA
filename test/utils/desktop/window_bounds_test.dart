@@ -94,7 +94,7 @@ void main() {
   });
 
   group('Windows PiP', () {
-    Rect pip(Rect area, double ratio, [Rect? saved]) {
+    Rect pip(Rect area, double ratio, [Rect? saved, Size? previousTarget]) {
       final sizes = windowsPipSizes(area, ratio);
       return calcPipBounds(
         targetSize: sizes.target,
@@ -102,10 +102,96 @@ void main() {
         aspectRatio: ratio,
         workArea: area,
         savedPipBounds: saved,
+        previousTargetSize: previousTarget,
       );
     }
 
     const desktop = Rect.fromLTWH(0, 0, 1920, 1080);
+    test('stream changes never mix dimensions from different sources', () {
+      expect(
+        pipAspectRatio(
+          displayWidth: 1,
+          displayHeight: 1080,
+          playerWidth: 3840,
+          playerHeight: 0,
+          sourceWidth: 1280,
+          sourceHeight: 720,
+        ),
+        16 / 9,
+      );
+      expect(pipAspectRatio(playerWidth: 4, playerHeight: 1080), 16 / 9);
+      expect(pipAspectRatio(sourceWidth: 1, sourceHeight: 1), 16 / 9);
+      expect(
+        pipAspectRatio(displayWidth: 1920, displayHeight: 1080, rotation: 90),
+        9 / 16,
+      );
+    });
+
+    test('detects a collapsed native window without fighting DPI rounding', () {
+      const requested = Size(768, 432);
+      expect(pipWindowUndersized(const Size(384, 216), requested), isTrue);
+      expect(pipWindowUndersized(const Size(768, 25), requested), isTrue);
+      expect(pipWindowUndersized(const Size(767.5, 432), requested), isFalse);
+    });
+
+    test('minimized and off-screen snapshots do not shrink the next PiP', () {
+      const area = Rect.fromLTWH(0, 0, 1280, 776);
+      for (final stale in [
+        const Rect.fromLTWH(-16000, -16000, 157, 25),
+        const Rect.fromLTWH(-16000, -16000, 320, 180),
+        const Rect.fromLTWH(50, 50, 1, 1),
+      ]) {
+        expect(pip(area, 16 / 9, stale), pip(area, 16 / 9));
+      }
+    });
+
+    test('repeated automatic restores cannot compound DPI scaling', () {
+      const panel = Rect.fromLTWH(0, 0, 1280, 776);
+      Rect? last;
+      for (var i = 0; i < 40; i++) {
+        final area = i.isEven ? panel : desktop;
+        final ratio = i % 3 == 0 ? 9 / 16 : 16 / 9;
+        final next = pip(area, ratio, last, last?.size);
+        expect(next.size, pip(area, ratio).size);
+        expect(next.left, greaterThanOrEqualTo(area.left));
+        expect(next.top, greaterThanOrEqualTo(area.top));
+        expect(next.right, lessThanOrEqualTo(area.right));
+        expect(next.bottom, lessThanOrEqualTo(area.bottom));
+        last = next;
+      }
+    });
+
+    test('validWorkArea rejects zero, tiny, and non-finite rectangles', () {
+      expect(validWorkArea(null), isNull);
+      expect(validWorkArea(Rect.zero), isNull);
+      expect(validWorkArea(const Rect.fromLTWH(0, 0, 118, 31)), isNull);
+      expect(validWorkArea(const Rect.fromLTWH(0, 0, 200, 100)), isNull);
+      expect(validWorkArea(const Rect.fromLTWH(0, 0, double.infinity, 776)), isNull);
+      expect(validWorkArea(const Rect.fromLTWH(double.nan, 0, 1280, 776)), isNull);
+      expect(validWorkArea(const Rect.fromLTWH(0, 0, 1280, 776)), isNotNull);
+      expect(validWorkArea(const Rect.fromLTWH(-1280, 0, 1280, 776)), isNotNull);
+    });
+
+    test('zero workArea never collapses windowsPipSizes to Size.zero', () {
+      final sizes = windowsPipSizes(Rect.zero, 16 / 9);
+      expect(sizes.target.width, closeTo(640, 0.01));
+      expect(sizes.target.height, closeTo(360, 0.01));
+      expect(sizes.minimum.height, closeTo(160, 0.01));
+      expect(sizes.minimum.width, closeTo(160 * 16 / 9, 0.01));
+    });
+
+    test('200% scaled 2560×1600 panel uses the logical work area once', () {
+      const area = Rect.fromLTWH(0, 0, 1280, 776);
+      final bounds = pip(area, 16 / 9);
+      expect(bounds.width, closeTo(640, 0.01));
+      expect(bounds.height, closeTo(360, 0.01));
+      expect(pip(area, 16 / 9, bounds, bounds.size), bounds);
+      final portrait = pip(area, 9 / 16);
+      expect(portrait.height, closeTo(388, 0.01));
+      expect(portrait.width / portrait.height, closeTo(9 / 16, 0.001));
+      expect(pip(area, 9 / 16, portrait, portrait.size), portrait);
+    });
+
     test('starts larger and scales on larger displays', () {
       expect(pip(desktop, 16 / 9).size, const Size(640, 360));
       const large = Rect.fromLTWH(-2560, 0, 2560, 1440);
@@ -115,9 +201,34 @@ void main() {
       expect(pip(large, 16 / 9, bounds), bounds);
     });
 
+    test('picks the display with most overlap, ignoring zero/stale rects', () {
+      const left = Rect.fromLTWH(-1280, 0, 1280, 776);
+      const player = Rect.fromLTWH(-650, 20, 800, 550);
+      expect(pipWorkArea(player, [Rect.zero, desktop, left]), left);
+      expect(
+        pipWorkArea(player.shift(const Offset(550, 0)), [Rect.zero, left, desktop]),
+        desktop,
+      );
+      expect(pipWorkArea(player, const [Rect.zero]), isNull);
+      expect(pipWorkArea(player, const []), isNull);
+    });
+
     test('keeps a manually enlarged window over 700 logical pixels', () {
       const saved = Rect.fromLTWH(20, 30, 800, 450);
       expect(pip(desktop, 16 / 9, saved), saved);
+    });
+
+    test('only a manually resized window overrides a new default', () {
+      final square = pip(desktop, 1);
+      final rounded = Rect.fromLTWH(
+        15,
+        10,
+        square.width + 0.5,
+        square.height + 0.5,
+      );
+      expect(pip(desktop, 16 / 9, rounded, square.size), pip(desktop, 16 / 9));
+      const custom = Rect.fromLTWH(20, 30, 480, 270);
+      expect(pip(desktop, 16 / 9, custom, square.size), custom);
     });
 
     test('portrait to landscape does not inherit the narrow edge', () {

@@ -136,6 +136,18 @@ class WindowController {
     _window = window;
     _windowId = window.addListener(_windowListener);
     _isMaximized = window.isMaximized;
+    if (Platform.isWindows) {
+      _syncChannel.setMethodCallHandler((call) async {
+        final player = PlPlayerController.instance;
+        if (_isTransitioning || player == null || !player.isDesktopPip) return;
+        switch (call.method) {
+          case 'beginUserMoveResize':
+            player.beginPipGesture();
+          case 'endUserMoveResize':
+            player.endPipGesture(window);
+        }
+      });
+    }
   }
 
   nativeapi.ListenerId? _windowId;
@@ -213,7 +225,7 @@ class WindowController {
     if (_isTransitioning) return;
     final window = _window;
     if (window == null) return;
-    // PiP 时不改主窗口记忆，只把 PiP 窗口当前位置记下来（#2997 窗口记忆）。
+    // PiP move/resize events must not overwrite the main window's bounds.
     if (PlPlayerController.instance?.updatePipBounds(window) ?? false) {
       return;
     }
@@ -344,6 +356,7 @@ class WindowController {
   }
 
   void dispose() {
+    if (Platform.isWindows) _syncChannel.setMethodCallHandler(null);
     setPlaybackKeepAlive(false);
     _moveTimer?.cancel();
     _resizeTimer?.cancel();

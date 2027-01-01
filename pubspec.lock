@@ -428,34 +428,34 @@ packages:
     dependency: "direct main"
     description:
       name: dio
-      sha256: "852ec3b48cc431ac04fff978413c541502b67ffc3e26921e74e3d994694192c1"
+      sha256: "3db13cc43fac8a1c83bab6e6a66772115f9c764395e83bf034df5f84913deecd"
       url: "https://pub.dev"
     source: hosted
-    version: "5.11.1"
+    version: "5.12.0"
   dio_http2_adapter:
     dependency: "direct main"
     description:
       name: dio_http2_adapter
-      sha256: "92c9dd3c3a80bf50f8ac3cde5751a02b63b9149eb9084dd5c0aede286ad10269"
+      sha256: "8dd1787e8fcf65d956cf1a0033751acef01b759613dee17d56fce1a9121e411c"
       url: "https://pub.dev"
     source: hosted
-    version: "2.9.0"
+    version: "2.9.1"
   dio_web_adapter:
     dependency: transitive
     description:
       name: dio_web_adapter
-      sha256: "0786d0b7295a373de356fc0af4f6f1d0ab2844ed31b19dfc5e7556b70e24212c"
+      sha256: "979202d0c1d83c52cbe46fbde2b170152836fc25a7cfc52f74535e7a2c1f71dc"
       url: "https://pub.dev"
     source: hosted
-    version: "2.2.1"
+    version: "2.2.3"
   dlna_dart:
     dependency: "direct main"
     description:
       name: dlna_dart
-      sha256: "9518eb36fa6b24eb1c237baa98c4c6d1a39e5a100b1a9d47651271ea7311413f"
+      sha256: "1d182adae1f4ccc666ee6838aa83a123cf5662da70d623cbe2c529355ded82e1"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.2"
+    version: "0.1.4"
   dynamic_color:
     dependency: "direct main"
     description:
@@ -848,10 +848,10 @@ packages:
     dependency: "direct main"
     description:
       name: hive_ce
-      sha256: d453c86c2b4712a486a1b7550d1adfd1f3886f37aa26e14066753bda79ad3aef
+      sha256: "603673b46af7fb669838b3a0640c4e9d1c45fefdd55e10082ddf8dd1efdded3d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.26.7"
+    version: "2.28.2"
   hooks:
     dependency: transitive
     description:
@@ -904,10 +904,10 @@ packages:
     dependency: transitive
     description:
       name: image
-      sha256: "1976370a4df3091bb0f72409c187ad1f9132a818bc6b95ca59c0bae1c75c688e"
+      sha256: c2ea4b4c72d9d54359278cc843848c9b622fb82d0e596043b7ab6018490d56e5
       url: "https://pub.dev"
     source: hosted
-    version: "4.9.2"
+    version: "4.15.1"
   image_cropper:
     dependency: "direct main"
     description:
@@ -1016,10 +1016,10 @@ packages:
     dependency: transitive
     description:
       name: isolate_channel
-      sha256: b4789e9dc22ac2bced23d03329ea990a4a3856479e8be6c550d9b6be36ee0870
+      sha256: cf46d0932f1f6a3a04f25f7e740441f4200996a40137d939c8fc6051a49558fe
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.4"
+    version: "0.6.5"
   jni:
     dependency: "direct main"
     description:
@@ -1442,16 +1442,16 @@ packages:
     dependency: transitive
     description:
       name: petitparser
-      sha256: "91bd59303e9f769f108f8df05e371341b15d59e995e6806aefab827b58336675"
+      sha256: c57b021ad4ce3cb6a3bb9b8d7dbd204b4d4326456c06557255dc11d454ed2db5
       url: "https://pub.dev"
     source: hosted
-    version: "7.0.2"
+    version: "7.4.0"
   piliplus_share:
     dependency: "direct main"
     description:
       path: "."
       ref: main
-      resolved-ref: "8533bfc8f8a910be7c9cc98ee387bd207b088815"
+      resolved-ref: cf404c559958263020c50bf0483149d95dea75d4
       url: "https://github.com/bggRGjQaUbCoE/piliplus_share.git"
     source: git
     version: "1.0.0+1"
@@ -1817,10 +1817,10 @@ packages:
     dependency: transitive
     description:
       name: url_launcher_android
-      sha256: "611e87fb320b70d1dd721dc46af89c98aceccea9b31fde49e084591414e0c610"
+      sha256: "354293f20fde990bcab1781d316f25d9b288abe9d0f05eefc544cda9e9a383cc"
       url: "https://pub.dev"
     source: hosted
-    version: "6.3.33"
+    version: "6.3.36"
   url_launcher_ios:
     dependency: transitive
     description:
@@ -1978,18 +1978,18 @@ packages:
     dependency: "direct main"
     description:
       name: webview_all_linux
-      sha256: "558f02bf630fd41a5956003a876b0640ffca7133aeaec1d8e8af91a3559432c3"
+      sha256: f1d7056daff5d925dd1d19ba3b908b34f2cfcdd5ea2092a27a2311a17800fca3
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.6"
+    version: "1.5.7"
   webview_platform_interface:
     dependency: "direct main"
     description:
       name: webview_platform_interface
-      sha256: "5955a6ca8e5e038c24dd3dd9a5cf655a5d0d7d0435dea8f27fd7b70ffd1ad9c2"
+      sha256: e1961ad5aaf2240966270dc0ab583051261744a9ec209a1ae4f607d7eaeb4526
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.6"
+    version: "1.5.7"
   win32:
     dependency: "direct main"
     description:

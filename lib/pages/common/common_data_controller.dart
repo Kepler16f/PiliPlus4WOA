@@ -1,6 +1,5 @@
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/pages/common/common_controller.dart';
-import 'package:PiliPlus/utils/utils.dart';
 import 'package:get/get.dart';
 
 abstract class CommonDataController<R, T> extends CommonController<R, T> {
@@ -27,11 +26,11 @@ abstract class CommonDataController<R, T> extends CommonController<R, T> {
           loadingState.value = res as Error;
         }
       }
-    } catch (e, s) {
+    } catch (e) {
       if (isRefresh && loadingState.value is Loading) {
         loadingState.value = Error(e.toString());
       }
-      Utils.reportError('queryData failed: \$e', s);
+      rethrow;
     } finally {
       isLoading = false;
     }

@@ -451,10 +451,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _skipHandlers.remove(herotag);
     _heroTagStack.remove(herotag);
     _itemsByHeroTag.remove(herotag);
-    if (!enableBackgroundPlay || !wasActive) return;
 
     final nextActive = _activeMediaItem;
     if (nextActive != null) {
+      if (!enableBackgroundPlay || !wasActive) return;
       setMediaItem(nextActive);
       final canPrev = _activeSkipHandlers?.canSkipToPrevious?.call() ?? false;
       final canNext = _activeSkipHandlers?.canSkipToNext?.call() ?? false;
@@ -469,11 +469,15 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           },
         ),
       );
+    } else {
+      // No page owns the media session anymore. Clear it even if the
+      // shared player itself is not disposed yet (stacked pages) or
+      // background play was toggled off after the notification appeared.
+      clear();
     }
   }
 
   void clearIfNeeded() {
-    if (!enableBackgroundPlay) return;
     if (_itemsByHeroTag.isEmpty) clear();
   }
 
@@ -481,7 +485,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     _skipHandlers.clear();
     _heroTagStack.clear();
     _itemsByHeroTag.clear();
-    if (!enableBackgroundPlay) return;
     mediaItem.add(null);
     _lastPos = null;
     _lastConfig = null;

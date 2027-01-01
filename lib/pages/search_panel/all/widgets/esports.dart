@@ -2,6 +2,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/models/search/search_esports.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_navigation/src/extension_navigation.dart';
@@ -17,7 +18,8 @@ class SearchEsportsItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.of(context);
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final contest = item.contest.first;
 
     Widget buildTeamWidget(EsportsTeam team) {
@@ -106,7 +108,7 @@ class SearchEsportsItem extends StatelessWidget {
               if (contest.title != null)
                 Text(
                   contest.title!,
-                  style: const TextStyle(fontWeight: .bold, fontSize: 16),
+                  style: TextStyle(fontWeight: theme.bold, fontSize: 16),
                 ),
               Padding(
                 padding: const .only(top: 4),
@@ -140,9 +142,9 @@ class SearchEsportsItem extends StatelessWidget {
                     contest.contestStatus == 1
                         ? 'VS'
                         : '${contest.homeScore ?? 0} : ${contest.awayScore ?? 0}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 25,
-                      fontWeight: .bold,
+                      fontWeight: theme.bold,
                       letterSpacing: 1.5,
                     ),
                   ),

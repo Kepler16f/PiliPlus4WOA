@@ -43,7 +43,7 @@ abstract final class RefreshHttp {
     }
   }
 
-  static Future<LoadingState<void>> confirmRefresh(
+  static Future<LoadingState<Map>> confirmRefresh(
     LoginAccount account, {
     required String session,
   }) async {
@@ -57,9 +57,10 @@ abstract final class RefreshHttp {
     final res = await Request().post(
       Api.confirmRefresh,
       queryParameters: params,
+      options: Options(extra: {'account': account}),
     );
     if (res.data['code'] == 0) {
-      return const Success(null);
+      return Success(res.data);
     } else {
       return Error(res.data['message']);
     }

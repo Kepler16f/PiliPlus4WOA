@@ -3,7 +3,7 @@ param(
 )
 
 try {
-    $versionDisplaySuffix = '-pre2'
+    $versionDisplaySuffix = '-pre3'
 
     $versionName = $null
 

@@ -132,6 +132,14 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // WM_SIZE also fires for minimize, restore, DPI and frame style changes.
+  // Only the interactive move/resize loop represents a user's PiP preference.
+  if (window_sync_channel_ &&
+      (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE)) {
+    window_sync_channel_->InvokeMethod(
+        message == WM_ENTERSIZEMOVE ? "beginUserMoveResize" : "endUserMoveResize",
+        nullptr);
+  }
   const bool affects_visibility =
       message == WM_SIZE || message == WM_SHOWWINDOW ||
       message == WM_WINDOWPOSCHANGED || message == WM_DISPLAYCHANGE ||

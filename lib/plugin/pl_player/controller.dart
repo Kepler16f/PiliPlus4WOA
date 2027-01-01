@@ -38,8 +38,9 @@ import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart'
-    show calcWindowBounds, currentWorkArea;
-import 'package:PiliPlus/utils/desktop/window_bounds.dart' show calcPipBounds, windowsPipSizes;
+    show calcWindowBounds, playerWorkArea;
+import 'package:PiliPlus/utils/desktop/window_bounds.dart'
+    show calcPipBounds, pipAspectRatio, pipWindowUndersized, windowsPipSizes;
 import 'package:PiliPlus/utils/desktop/memory_pressure_monitor.dart';
 import 'package:PiliPlus/utils/desktop/playback_health.dart';
 import 'package:PiliPlus/utils/desktop/windows_playback_probe.dart';
@@ -58,6 +59,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -153,8 +155,6 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   late final RxBool continuePlayInBackground =
       Pref.continuePlayInBackground.obs;
 
-  bool _autoPlay = false;
-
   // 记录历史记录
   int? _aid;
   String? _bvid;
@@ -238,16 +238,67 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   bool _wasMaximizedBeforePip = false;
   Timer? _displayBoxDebounce;
   nativeapi.Rectangle? _lastWindowBounds;
-  // 上游 2.1.6（#2997 画中画窗口记忆）：跨进入/退出记忆 PiP 窗口的位置与尺寸，
-  // 让竖屏视频退出、再进横屏视频时，PiP 窗口按新比例就地调整而不是弹回默认尺寸。
+  // Keep user adjustments separate from automatically selected PiP sizes.
   static nativeapi.Rectangle? _lastPipBounds;
+  static Size? _lastPipTarget;
+  Timer? _pipSizeCheck;
+  bool _pipGesture = false;
 
   bool updatePipBounds(nativeapi.Window window) {
-    if (isDesktopPip && !_pipTransitioning) {
-      _lastPipBounds = window.bounds;
-      return true;
+    if (_pipTransitioning) return true;
+    if (!isDesktopPip) return false;
+    // On Windows the resize event includes system-generated intermediate
+    // rectangles. Commit a preference only after a real user interaction.
+    if (!Platform.isWindows) _lastPipBounds = window.bounds;
+    return true;
+  }
+
+  void beginPipGesture() {
+    _pipSizeCheck?.cancel();
+    _pipGesture = true;
+  }
+
+  void endPipGesture(nativeapi.Window window) {
+    if (!_pipGesture) return;
+    _pipGesture = false;
+    if (window.isMinimized || window.isMaximized) return;
+    final bounds = window.bounds;
+    if (bounds.width > 0 && bounds.height > 0) _lastPipBounds = bounds;
+  }
+
+  void _verifyPipSize(
+    nativeapi.Window window,
+    nativeapi.Rectangle requested, {
+    required Rect workArea,
+  }) {
+    if (!isDesktopPip || _pipGesture || window.isMinimized || window.isMaximized) {
+      return;
     }
-    return false;
+    final actual = window.bounds;
+    final undersized = pipWindowUndersized(
+      Size(actual.width, actual.height),
+      Size(requested.width, requested.height),
+    );
+    if (undersized) {
+      window.bounds = requested;
+      final afterBounds = window.bounds;
+      if (pipWindowUndersized(
+        Size(afterBounds.width, afterBounds.height),
+        Size(requested.width, requested.height),
+      )) {
+        // SetBounds resolves the destination display from screen coordinates.
+        // SetSize uses the HWND's actual DPI after a monitor change.
+        window.setSize(
+          nativeapi.Size(width: requested.width, height: requested.height),
+          false,
+        );
+      }
+      Utils.reportError(
+        'pip: undersized workArea=$workArea requested=$requested '
+        'actual=$actual afterResize=${window.bounds}',
+        null,
+      );
+    }
   }
 
   late final showWindowTitleBar = Pref.showWindowTitleBar;
@@ -263,6 +314,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     final window = WindowController.instance.window;
     if (window == null) return;
     if (!isDesktopPip || _pipTransitioning) return;
+    _pipSizeCheck?.cancel();
+    _pipGesture = false;
     final bounds = _lastWindowBounds;
     // 诊断：确认按钮点击是否真的走到了这里、以及窗口恢复参数是否有效。
     // （用户报过「退出画中画按钮点击没反应」——若日志无此行，问题在点击层面；
@@ -279,8 +332,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         window.titleBarStyle = nativeapi.TitleBarStyle.normal;
       }
       window
-        ..minimumSize = calcWindowBounds().$1
-        ..aspectRatio = 0;
+        ..aspectRatio = 0
+        ..minimumSize = calcWindowBounds().$1;
       if (bounds != null) {
         window.bounds = bounds;
       }
@@ -292,8 +345,8 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     } catch (e) {
       Utils.reportError('pip: exitDesktopPip failed: $e', null);
     } finally {
-      _pipTransitioning = false;
       await WindowController.instance.endTransition();
+      _pipTransitioning = false;
       unawaited(_applyVideoOutputSize());
     }
   }
@@ -301,7 +354,10 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   Future<void> enterDesktopPip() async {
     final window = WindowController.instance.window;
     if (window == null) return;
-    if (isFullScreen.value || isDesktopPip || _pipTransitioning) return;
+    if (isFullScreen.value || isDesktopPip || _pipTransitioning ||
+        window.isMinimized) {
+      return;
+    }
 
     Utils.reportError('pip: enterDesktopPip', null);
     _pipTransitioning = true;
@@ -310,16 +366,24 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
 
     try {
       _wasMaximizedBeforePip = window.isMaximized;
+      final workArea = playerWorkArea(window.bounds) ??
+          const Rect.fromLTWH(0, 0, 1920, 1080);
       if (_wasMaximizedBeforePip) {
         window.unmaximize();
       }
       _lastWindowBounds = window.bounds;
 
-      final state = videoPlayerController!.state;
-      final width = state.width > 0 ? state.width : this.width ?? 0;
-      final height = state.height > 0 ? state.height : this.height ?? 0;
-      final aspectRatio = width > 0 && height > 0 ? width / height : 16 / 9;
-      final workArea = currentWorkArea ?? const Rect.fromLTWH(0, 0, 1920, 1080);
+      final state = videoPlayerController?.state;
+      final params = state?.videoParams;
+      final aspectRatio = pipAspectRatio(
+        displayWidth: params?.dw,
+        displayHeight: params?.dh,
+        rotation: params?.rotate,
+        playerWidth: state?.width,
+        playerHeight: state?.height,
+        sourceWidth: width,
+        sourceHeight: height,
+      );
       final unit = aspectRatio >= 1
           ? Size(aspectRatio, 1)
           : Size(1, 1 / aspectRatio);
@@ -338,31 +402,42 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         minSize: sizes.minimum,
         aspectRatio: aspectRatio,
         workArea: workArea,
+        previousTargetSize: _lastPipTarget,
         savedPipBounds: lastPip != null
             ? Rect.fromLTWH(lastPip.x, lastPip.y, lastPip.width, lastPip.height)
             : null,
       );
-      _lastPipBounds = nativeapi.Rectangle(
+      _lastPipTarget = sizes.target;
+      final requested = nativeapi.Rectangle(
         x: pipRect.left,
         y: pipRect.top,
         width: pipRect.width,
         height: pipRect.height,
       );
-      window
-        ..bounds = _lastPipBounds!
-        ..aspectRatio = aspectRatio;
-
       if (showWindowTitleBar) {
         window.titleBarStyle = nativeapi.TitleBarStyle.hidden;
       }
+      // Apply the final outer bounds after changing the non-client frame.
+      window
+        ..bounds = requested
+        ..aspectRatio = aspectRatio;
 
+      _lastPipBounds = requested;
       isDesktopPip = true;
       isFullScreen.value = true;
+      if (Platform.isWindows) {
+        // Check immediately and after the restore/style messages have drained.
+        // User moves, exit and disposal all cancel the second check.
+        _verifyPipSize(window, requested, workArea: workArea);
+        _pipSizeCheck = Timer(const Duration(milliseconds: 300), () {
+          _verifyPipSize(window, requested, workArea: workArea);
+        });
+      }
     } catch (e) {
       Utils.reportError('pip: enterDesktopPip failed: $e', null);
     } finally {
-      _pipTransitioning = false;
       await WindowController.instance.endTransition();
+      _pipTransitioning = false;
       unawaited(_applyVideoOutputSize());
     }
   }
@@ -557,6 +632,10 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     PlayOwner? playOwner,
   }) {
     _playCallBack = playCallBack;
+    _playOwner = playOwner;
+  }
+
+  static void setPlayOwner(PlayOwner? playOwner) {
     _playOwner = playOwner;
   }
 
@@ -772,7 +851,6 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       this.width = width;
       this.height = height;
       this.dataSource = dataSource;
-      _autoPlay = autoplay;
       // 初始化视频倍速
       // _playbackSpeed.value = speed;
       // 初始化数据加载状态
@@ -819,7 +897,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
       if (autoFullScreenFlag && autoEnterFullScreen) {
         triggerFullScreen(status: true);
       }
-      await _initializePlayer();
+      await _initializePlayer(autoplay);
       onInit?.call();
     } catch (err, stackTrace) {
       dataStatus.value = DataStatus.error;
@@ -1070,6 +1148,15 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
         ..._applyBufferCaps(buffer, pressure),
       // 桌面端旋转画面（上游 9378093b0）：直接交给 mpv 的 video-rotate。
       if (rotate != null) 'video-rotate': rotate.toString(),
+      if (dataSource is NetworkSource &&
+          !isLive &&
+          VideoUtils.needsAkamaiBoundedRange(
+            dataSource.videoSource,
+            dataSource.audioSource,
+            onlyAudio: onlyPlayAudio.value,
+          ))
+        // Akamai 拒绝开放式 Range 请求，让 FFmpeg 以 4 MiB 有界分段拉流。
+        'stream-lavf-o': 'request_size=4194304',
       // ARM64 修改版设计决策（2026-09）：禁用 ffmpeg 层断点续传自愈。
       //
       // 原因：CDN 断流后让 ffmpeg 在同一 demuxer 对象内无缝续传，会产生
@@ -1749,7 +1836,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   }
 
   // 开始播放
-  Future<void> _initializePlayer() async {
+  Future<void> _initializePlayer(bool autoplay) async {
     if (_instance == null) return;
     // 设置倍速
     if (_videoPlayerController != null) {
@@ -1769,7 +1856,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     // }
 
     // 自动播放
-    if (_autoPlay) {
+    if (autoplay) {
       _startPlayback();
       // await play(duration: duration);
     }
@@ -2367,9 +2454,15 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     }
   }
 
-  bool get isCompleted =>
-      videoPlayerController!.state.completed ||
-      durationInMilliseconds - positionInMilliseconds <= 50;
+  bool get isCompleted {
+    // The overlay can rebuild before the native player exists or after disposal.
+    final player = _videoPlayerController;
+    if (player == null || player.disposed) return false;
+    return player.state.completed ||
+        (durationInMilliseconds > 0 &&
+            durationInMilliseconds - player.state.position.inMilliseconds <=
+                50);
+  }
 
   void toggleDanmaku() {
     final newVal = !enableShowDanmakuAdaptive.value;
@@ -2390,8 +2483,11 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
   // （_userPaused / _userPaused 由 play() 清、pause() 置），否则画面卡死看门狗
   // 无法区分「用户就是想暂停」和「播放器卡住了」，会把用户按下的暂停又给按回去。
   Future<void> onDoubleTapCenter() async {
+    final player = _videoPlayerController;
+    if (player == null || player.disposed) return;
     if (!isLive && isCompleted) {
-      await videoPlayerController!.seek(Duration.zero);
+      await player.seek(Duration.zero);
+      if (_videoPlayerController != player || player.disposed) return;
       await play();
     } else if (playerStatus.isPlaying) {
       await pause();
@@ -2725,6 +2821,7 @@ class PlPlayerController with BlockConfigMixin, PlayerVolumeMixin {
     }
 
     _playerCount = 0;
+    _pipSizeCheck?.cancel();
     if (removeSafeArea) {
       showSystemBar();
     }

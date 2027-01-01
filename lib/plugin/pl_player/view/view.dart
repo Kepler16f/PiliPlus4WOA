@@ -575,40 +575,42 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ),
 
       /// 上/下一集
-      BottomControlType.skip => Row(
-        mainAxisSize: .min,
-        children: [
-          ComBtn(
-            width: widgetWidth,
-            height: 30,
-            tooltip: '上一集',
-            icon: const Icon(
-              Icons.skip_previous,
-              size: 22,
-              color: Colors.white,
-            ),
-            onTap: () {
-              if (!introController.prevPlay()) {
-                SmartDialog.showToast('已经是第一集了');
-              }
-            },
+      BottomControlType.skip2Prev => LayoutId(
+        id: BottomControlType.skip2Prev,
+        child: ComBtn(
+          width: widgetWidth,
+          height: 30,
+          tooltip: '上一集',
+          icon: const Icon(
+            Icons.skip_previous,
+            size: 22,
+            color: Colors.white,
           ),
-          ComBtn(
-            width: widgetWidth,
-            height: 30,
-            tooltip: '下一集',
-            icon: const Icon(
-              Icons.skip_next,
-              size: 22,
-              color: Colors.white,
-            ),
-            onTap: () {
-              if (!introController.nextPlay()) {
-                SmartDialog.showToast('已经是最后一集了');
-              }
-            },
+          onTap: () {
+            if (!introController.prevPlay()) {
+              SmartDialog.showToast('已经是第一集了');
+            }
+          },
+        ),
+      ),
+
+      BottomControlType.skip2Next => LayoutId(
+        id: BottomControlType.skip2Next,
+        child: ComBtn(
+          width: widgetWidth,
+          height: 30,
+          tooltip: '下一集',
+          icon: const Icon(
+            Icons.skip_next,
+            size: 22,
+            color: Colors.white,
           ),
-        ],
+          onTap: () {
+            if (!introController.nextPlay()) {
+              SmartDialog.showToast('已经是最后一集了');
+            }
+          },
+        ),
       ),
 
       /// 时间进度
@@ -624,7 +626,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       ),
 
       /// 高能进度条
-      BottomControlType.dmChart => Obx(
+      BottomControlType.dmChart => LayoutId(
+        id: BottomControlType.dmChart,
+        child: Obx(
         () {
           final list = videoDetailController.dmTrend.value?.dataOrNull;
           if (list != null && list.isNotEmpty) {
@@ -647,9 +651,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           return const SizedBox.shrink();
         },
       ),
+      ),
 
       /// 超分辨率
-      BottomControlType.superResolution => Obx(
+      BottomControlType.superResolution => LayoutId(
+        id: BottomControlType.superResolution,
+        child: Obx(
         () {
           final type = plPlayerController.superResolutionType.value;
           return PopupMenuButton<SuperResolutionType>(
@@ -686,9 +693,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           );
         },
       ),
+      ),
 
       /// 分段信息
-      BottomControlType.viewPoints => Obx(
+      BottomControlType.viewPoints => LayoutId(
+        id: BottomControlType.viewPoints,
+        child: Obx(
         () {
           if (videoDetailController.viewPointList.isNotEmpty) {
             return ComBtn(
@@ -716,9 +726,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           return const SizedBox.shrink();
         },
       ),
+      ),
 
       /// 选集
-      BottomControlType.episode => ComBtn(
+      BottomControlType.episode => LayoutId(
+        id: BottomControlType.episode,
+        child: ComBtn(
         width: widgetWidth,
         height: 30,
         tooltip: '选集',
@@ -746,9 +759,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           );
         },
       ),
+      ),
 
       /// 画面比例
-      BottomControlType.fit => Obx(
+      BottomControlType.fit => LayoutId(
+        id: BottomControlType.fit,
+        child: Obx(
         () {
           final fit = plPlayerController.videoFit.value;
           return PopupMenuButton<VideoFitType>(
@@ -785,8 +801,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           );
         },
       ),
+      ),
 
-      BottomControlType.aiTranslate => Obx(
+      BottomControlType.aiTranslate => LayoutId(
+        id: BottomControlType.aiTranslate,
+        child: Obx(
         () {
           final list = videoDetailController.languages.value;
           if (list != null && list.isNotEmpty) {
@@ -839,9 +858,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           return const SizedBox.shrink();
         },
       ),
+      ),
 
       /// 字幕
-      BottomControlType.subtitle => Obx(
+      BottomControlType.subtitle => LayoutId(
+        id: BottomControlType.subtitle,
+        child: Obx(
         () {
           if (videoDetailController.subtitles.isNotEmpty) {
             final val = videoDetailController.vttSubtitlesIndex.value;
@@ -899,9 +921,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           return const SizedBox.shrink();
         },
       ),
+      ),
 
       /// 播放速度
-      BottomControlType.speed => Obx(
+      BottomControlType.speed => LayoutId(
+        id: BottomControlType.speed,
+        child: Obx(
         () => PopupMenuButton<double>(
           tooltip: '倍速',
           requestFocus: false,
@@ -934,8 +959,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           ),
         ),
       ),
+      ),
 
-      BottomControlType.qa => Obx(
+      BottomControlType.qa => LayoutId(
+        id: BottomControlType.qa,
+        child: Obx(
         () {
           final currentVideoQa = videoDetailController.currentVideoQa.value;
           if (currentVideoQa == null) return const SizedBox.shrink();
@@ -1005,6 +1033,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           );
         },
       ),
+      ),
 
       /// 窗口全屏：把视频播放器铺满**当前应用窗口**（保留 App 自己的顶栏/底栏），
       /// 与下面「全屏」（无边框原生全屏、跳出窗口）是两件事。
@@ -1029,7 +1058,9 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       /// 现在各自看自己的形态（窗口全屏 / 原生全屏），可以互相切换。
       /// 这也是这里必须包 Obx 的原因：窗口全屏 ↔ 原生全屏 切换时 isFullScreen
       /// 一直是 true，外层不会重建，不订阅就拿不到新图标。
-      BottomControlType.windowFullscreen => Obx(() {
+      BottomControlType.windowFullscreen => LayoutId(
+        id: BottomControlType.windowFullscreen,
+        child: Obx(() {
         final isWindowFs = plPlayerController.isWindowFullScreen.value;
         return ComBtn(
           width: widgetWidth,
@@ -1050,9 +1081,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           ),
         );
       }),
+      ),
 
       /// 全屏（无边框原生全屏，跳出当前窗口）
-      BottomControlType.fullscreen => Obx(() {
+      BottomControlType.fullscreen => LayoutId(
+        id: BottomControlType.fullscreen,
+        child: Obx(() {
         final isNativeFs = plPlayerController.isNativeFullScreen;
         return ComBtn(
           width: widgetWidth,
@@ -1075,28 +1109,29 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           ),
         );
       }),
+      ),
     };
 
     final isNotFileSource = !plPlayerController.isFileSource;
 
+    final skip = plPlayerController.isFileSource || anySeason;
     List<BottomControlType> userSpecifyItemLeft = [
       .playOrPause,
       .time,
-      if (plPlayerController.isFileSource || anySeason) .skip,
+      if (skip) .skip2Prev,
+      if (skip) .skip2Next,
     ];
 
-    final flag =
-        isFullScreen || plPlayerController.isDesktopPip || maxWidth >= 500;
     final List<BottomControlType> userSpecifyItemRight = [
       if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
       if (plPlayerController.isAnim) .superResolution,
       if (plPlayerController.showViewPoints) .viewPoints,
       if (isNotFileSource && anySeason) .episode,
-      if (flag) .fit,
+      .fit,
       if (isNotFileSource) .aiTranslate,
       .subtitle,
       .speed,
-      if (isNotFileSource && flag) .qa,
+      if (isNotFileSource) .qa,
       // 「窗口全屏」插在「画质」和「全屏」之间（ARM64 修改版）。
       // 右组是按「右对齐」摆放的（PlayerBar 把它贴在 maxWidth - 宽度 处），
       // 所以在这里插入一项，会让「画质」及其左侧的所有按钮整体左移一格，
@@ -1105,13 +1140,14 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         .windowFullscreen,
       if (!plPlayerController.isDesktopPip) .fullscreen,
     ];
+    final isFSOrPip = isFullScreen || plPlayerController.isDesktopPip;
     return PlayerBar(
-      left: Row(
-        mainAxisSize: .min,
+      left: PlayerBarRow(
+        isFullScreen: isFSOrPip,
         children: userSpecifyItemLeft.map(progressWidget).toList(),
       ),
-      right: Row(
-        mainAxisSize: .min,
+      right: PlayerBarRow(
+        isFullScreen: isFSOrPip,
         children: userSpecifyItemRight.map(progressWidget).toList(),
       ),
     );
@@ -1488,12 +1524,14 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   StreamSubscription<bool>? _danmakuListener;
 
-  static const _kOffsetThreshold = 25.0;
   bool _isPositionAllowed(Offset offset) {
-    if (offset.dx < _kOffsetThreshold ||
-        offset.dy < _kOffsetThreshold ||
-        offset.dx > maxWidth - _kOffsetThreshold ||
-        offset.dy > maxHeight - _kOffsetThreshold) {
+    final isFullScreen = plPlayerController.isFullScreen.rawValue;
+    final threshold = isFullScreen ? 25.0 : 14.0;
+    if (offset.dx < threshold || offset.dx > maxWidth - threshold) {
+      return false;
+    }
+    if (isFullScreen &&
+        (offset.dy < threshold || offset.dy > maxHeight - threshold)) {
       return false;
     }
     return true;

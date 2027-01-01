@@ -1,4 +1,4 @@
-import 'dart:ui' show Offset, Rect, Size;
+import 'dart:ui' show Offset, PlatformDispatcher, Rect, Size;
 
 import 'package:PiliPlus/utils/desktop/window_bounds.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -64,8 +64,34 @@ const _displayManager = nativeapi.DisplayManager.instance;
 nativeapi.Size _toNativeSize(Size size) =>
     nativeapi.Size(width: size.width, height: size.height);
 
-Rect? get currentWorkArea => _currentWorkArea;
-Rect? get _currentWorkArea => _currentDisplay?.workArea.toRect();
+Rect? _flutterViewWorkArea() {
+  final views = PlatformDispatcher.instance.views;
+  if (views.isEmpty) return null;
+  final display = views.first.display;
+  final dpr = display.devicePixelRatio;
+  if (dpr <= 0) return null;
+  return validWorkArea(
+    Rect.fromLTWH(0, 0, display.size.width / dpr, display.size.height / dpr),
+  );
+}
+
+Rect? playerWorkArea(nativeapi.Rectangle bounds) =>
+    validWorkArea(
+      pipWorkArea(
+        bounds.toRect(),
+        _displayManager.getAll().map((display) => display.workArea.toRect()),
+      ),
+    ) ??
+    _currentWorkArea;
+
+Rect? get _currentWorkArea =>
+    validWorkArea(_currentDisplay?.workArea.toRect()) ??
+    _displayManager
+        .getAll()
+        .map((display) => validWorkArea(display.workArea.toRect()))
+        .nonNulls
+        .firstOrNull ??
+    _flutterViewWorkArea();
 
 Offset? get _savedWindowPosition {
   final position = Pref.windowPosition;

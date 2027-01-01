@@ -4,6 +4,20 @@ import 'dart:ui' show Offset, Rect, Size;
 /// 判定上次保存的窗口位置是否还有效时，要求至少有多少像素留在工作区内
 const double kWindowKeepVisible = 30.0;
 
+/// Minimum plausible logical display work-area dimensions.
+/// Filters out Rect.zero / collapsed rects returned by stale HMONITOR handles.
+const double kMinValidWorkAreaWidth = 320.0;
+const double kMinValidWorkAreaHeight = 240.0;
+
+Rect? validWorkArea(Rect? area) {
+  if (area == null || !area.isFinite || area.isEmpty) return null;
+  if (area.width < kMinValidWorkAreaWidth ||
+      area.height < kMinValidWorkAreaHeight) {
+    return null;
+  }
+  return area;
+}
+
 /// 窗口尺寸不得超过工作区，避免恢复出一个比屏幕还大的窗口
 Size fitWindowSizeToWorkArea(Size windowSize, Rect workArea) => Size(
   math.min(windowSize.width, workArea.width),
@@ -57,17 +71,69 @@ Rect calcWindowBounds({
   return Rect.fromLTWH(offset.dx, offset.dy, size.width, size.height);
 }
 
+/// Read a complete pair from one source. During load or a stream change one
+/// dimension may still be zero, or contain a 1-pixel placeholder.
+double pipAspectRatio({
+  int? displayWidth,
+  int? displayHeight,
+  int? rotation,
+  int? playerWidth,
+  int? playerHeight,
+  int? sourceWidth,
+  int? sourceHeight,
+}) {
+  double? ratio(int? w, int? h) {
+    if (w == null || h == null || w <= 1 || h <= 1) return null;
+    final value = w / h;
+    return value >= 0.25 && value <= 4 ? value : null;
+  }
+
+  final display = ratio(displayWidth, displayHeight);
+  if (display != null) {
+    return rotation == 90 || rotation == 270 ? 1 / display : display;
+  }
+  return ratio(playerWidth, playerHeight) ??
+      ratio(sourceWidth, sourceHeight) ??
+      16 / 9;
+}
+
+/// Ignore DPI rounding and minor differences in the non-client frame.
+bool pipWindowUndersized(Size actual, Size requested) =>
+    actual.width < requested.width * 0.90 ||
+    actual.height < requested.height * 0.90;
+
 /// nativeapi reports logical pixels. Scale once, keeping the video ratio.
 ({Size target, Size minimum}) windowsPipSizes(Rect workArea, double ratio) {
+  final safeArea =
+      validWorkArea(workArea) ?? const Rect.fromLTWH(0, 0, 1280, 720);
   final unit = ratio >= 1 ? Size(ratio, 1) : Size(1, 1 / ratio);
   final fit = math.min(
-    workArea.width / unit.width,
-    workArea.height / unit.height,
+    safeArea.width / unit.width,
+    safeArea.height / unit.height,
   );
   final minimum = math.min(160.0, fit);
-  final preferred = (workArea.size.shortestSide / 3).clamp(360.0, 540.0);
+  final preferred = (safeArea.size.shortestSide / 3).clamp(360.0, 540.0);
   final target = math.max(minimum, math.min(preferred, fit * 0.5));
   return (target: unit * target, minimum: unit * minimum);
+}
+
+/// Use the monitor containing most of the player even when a keyboard
+/// shortcut triggers PiP while the pointer is on another monitor.
+Rect? pipWorkArea(Rect window, Iterable<Rect> workAreas) {
+  Rect? best;
+  var largest = 0.0;
+  for (final candidate in workAreas) {
+    final area = validWorkArea(candidate);
+    if (area == null) continue;
+    final overlap = area.intersect(window);
+    if (overlap.isEmpty) continue;
+    final pixels = overlap.width * overlap.height;
+    if (pixels > largest) {
+      best = area;
+      largest = pixels;
+    }
+  }
+  return best;
 }
 
 /// 计算桌面画中画（PiP）的初始/恢复边界。
@@ -83,15 +149,26 @@ Rect calcPipBounds({
   required double aspectRatio,
   required Rect workArea,
   Rect? savedPipBounds,
+  Size? previousTargetSize,
 }) {
   // Validate both dimensions relative to the monitor, not a fixed pixel cap.
   // A portrait window's short width is not a landscape size preference.
   final saved = savedPipBounds;
+  // Moving an automatically sized PiP must not turn its width into a user
+  // preference. Otherwise a square clip makes the next widescreen clip tiny.
+  // Allow for native rounding at fractional DPI.
+  final wasDefault = saved != null &&
+      previousTargetSize != null &&
+      (saved.width - previousTargetSize.width).abs() <= 1 &&
+      (saved.height - previousTargetSize.height).abs() <= 1;
   final restore = saved != null &&
+      saved.isFinite &&
+      saved.overlaps(workArea) &&
+      (!wasDefault || previousTargetSize == targetSize) &&
       saved.width >= minSize.width - 1 &&
       saved.height >= minSize.height - 1 &&
       saved.width <= workArea.width * 0.65 &&
-      saved.height <= workArea.height * 0.65 &&
+      saved.height <= workArea.height * (aspectRatio < 1 ? 0.80 : 0.65) &&
       (saved.width >= saved.height) == (aspectRatio >= 1);
   final double width, height;
   if (restore) {

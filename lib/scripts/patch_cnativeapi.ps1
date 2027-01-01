@@ -64,17 +64,17 @@ $hasNoLocationChangeHook = -not $state.text.Contains("{EVENT_OBJECT_LOCATIONCHAN
 $hasMoveSizeEndHook = $state.text.Contains("{EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND}")
 $hasCurrentWindowCandidates = $state.text.Contains("FindCurrentWindowCandidates")
 $hasOwnProcessGetAll = $state.text.Contains("IsOwnProcessWindow(hwnd) && IsWindowVisible(hwnd)")
+$alreadyPatchedWm = $false
 if ($hasNoLocationChangeHook -and $hasMoveSizeEndHook -and $hasCurrentWindowCandidates -and $hasOwnProcessGetAll) {
     if ($state.text.Contains("ScheduleOcclusionRefreshLocked()")) {
         Write-Host "patch_cnativeapi.ps1: native fixes verified (PR #97/#95 built into cnativeapi >=0.6.x)"
     } else {
-        Write-Host "patch_cnativeapi.ps1: already applied"
+        Write-Host "patch_cnativeapi.ps1: window_manager_windows.cpp already applied"
     }
-    exit 0
-}
-if ($state.text.Contains("ScheduleOcclusionRefresh()") -and $hasCurrentWindowCandidates) {
-    Write-Host "patch_cnativeapi.ps1: already applied"
-    exit 0
+    $alreadyPatchedWm = $true
+} elseif ($state.text.Contains("ScheduleOcclusionRefresh()") -and $hasCurrentWindowCandidates) {
+    Write-Host "patch_cnativeapi.ps1: window_manager_windows.cpp already applied"
+    $alreadyPatchedWm = $true
 }
 
 $edits = @(
@@ -454,25 +454,130 @@ void WindowManager::StopEventListening() {
     }
 )
 
-# Verify every anchor before writing anything.
-foreach ($edit in $edits) {
-    $old = $edit.old.Replace("`r`n", "`n")
-    $idx = $state.text.IndexOf($old, [System.StringComparison]::Ordinal)
+if (-not $alreadyPatchedWm) {
+    # Verify every anchor before writing anything.
+    foreach ($edit in $edits) {
+        $old = $edit.old.Replace("`r`n", "`n")
+        $idx = $state.text.IndexOf($old, [System.StringComparison]::Ordinal)
+        if ($idx -lt 0) {
+            throw "patch_cnativeapi.ps1: anchor '$($edit.name)' not found in $wmWinPath"
+        }
+        $secondIdx = $state.text.IndexOf($old, $idx + $old.Length, [System.StringComparison]::Ordinal)
+        if ($secondIdx -ge 0) {
+            throw "patch_cnativeapi.ps1: anchor '$($edit.name)' matched multiple times in $wmWinPath"
+        }
+    }
+
+    foreach ($edit in $edits) {
+        $old = $edit.old.Replace("`r`n", "`n")
+        $new = $edit.new.Replace("`r`n", "`n")
+        $state.text = $state.text.Replace($old, $new)
+        Write-Host "  applied: $($edit.name)"
+    }
+
+    Save-Normalized $wmWinPath $state
+    Write-Host "patch_cnativeapi.ps1: window_manager_windows.cpp patched OK"
+}
+
+# 3. Fix stale HMONITOR retention in DisplayManager::Reconcile (causes Display::GetWorkArea()
+#    to return Rectangle(0,0,0,0) after sleep/wake, spacedesk, or display reconfiguration,
+#    which collapses Windows PiP bounds to SM_CXMINTRACK / 118x31).
+$dmPath = Join-Path $cnativeapiDir "cxx_impl/src/display_manager.cpp"
+if (-not (Test-Path -LiteralPath $dmPath)) {
+    throw "cnativeapi display_manager.cpp not found: $dmPath"
+}
+$dmState = Get-Normalized $dmPath
+$dmOld = @'
+      if (it != displays_.end()) {
+        display = it->second;
+      } else {
+'@.Replace("`r`n", "`n")
+$dmNew = @'
+      if (it != displays_.end() &&
+          it->second->GetNativeObject() == native.native) {
+        display = it->second;
+      } else {
+'@.Replace("`r`n", "`n")
+if ($dmState.text.Contains($dmNew)) {
+    Write-Host "patch_cnativeapi.ps1: display_manager.cpp stale HMONITOR fix already applied"
+} else {
+    $idx = $dmState.text.IndexOf($dmOld, [System.StringComparison]::Ordinal)
     if ($idx -lt 0) {
-        throw "patch_cnativeapi.ps1: anchor '$($edit.name)' not found in $wmWinPath"
+        throw "patch_cnativeapi.ps1: anchor 'DisplayManagerReconcile' not found in $dmPath"
     }
-    $secondIdx = $state.text.IndexOf($old, $idx + $old.Length, [System.StringComparison]::Ordinal)
-    if ($secondIdx -ge 0) {
-        throw "patch_cnativeapi.ps1: anchor '$($edit.name)' matched multiple times in $wmWinPath"
+    if ($dmState.text.IndexOf($dmOld, $idx + $dmOld.Length, [System.StringComparison]::Ordinal) -ge 0) {
+        throw "patch_cnativeapi.ps1: anchor 'DisplayManagerReconcile' matched multiple times in $dmPath"
     }
+    $dmState.text = $dmState.text.Replace($dmOld, $dmNew)
+    Save-Normalized $dmPath $dmState
+    Write-Host "patch_cnativeapi.ps1: applied display_manager.cpp stale HMONITOR fix"
 }
 
-foreach ($edit in $edits) {
-    $old = $edit.old.Replace("`r`n", "`n")
-    $new = $edit.new.Replace("`r`n", "`n")
-    $state.text = $state.text.Replace($old, $new)
-    Write-Host "  applied: $($edit.name)"
+# 4. Retry GetMonitorLogicalRects after invalidating the 250ms layout cache when a newly
+#    issued HMONITOR is not present in the cached snapshot yet.
+$dpiPath = Join-Path $cnativeapiDir "cxx_impl/src/platform/windows/dpi_utils_windows.cpp"
+if (-not (Test-Path -LiteralPath $dpiPath)) {
+    throw "cnativeapi dpi_utils_windows.cpp not found: $dpiPath"
 }
-
-Save-Normalized $wmWinPath $state
+$dpiState = Get-Normalized $dpiPath
+$dpiOld = @'
+bool GetMonitorLogicalRects(HMONITOR monitor, Rectangle* bounds, Rectangle* work_area) {
+  const auto layout = CurrentLayout();
+  for (size_t i = 0; i < layout->monitors.size(); ++i) {
+    if (layout->handles[i].handle != monitor)
+      continue;
+    const auto& m = layout->monitors[i];
+    if (bounds)
+      *bounds = m.logical;
+    if (work_area) {
+      const RECT& w = layout->handles[i].work;
+      const double s = SafeScale(m.scale);
+      *work_area = {m.logical.x + (w.left - m.physical.left) / s,
+                    m.logical.y + (w.top - m.physical.top) / s, (w.right - w.left) / s,
+                    (w.bottom - w.top) / s};
+    }
+    return true;
+  }
+  return false;
+}
+'@.Replace("`r`n", "`n")
+$dpiNew = @'
+bool GetMonitorLogicalRects(HMONITOR monitor, Rectangle* bounds, Rectangle* work_area) {
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt > 0)
+      InvalidateScreenLayoutCache();
+    const auto layout = CurrentLayout();
+    for (size_t i = 0; i < layout->monitors.size(); ++i) {
+      if (layout->handles[i].handle != monitor)
+        continue;
+      const auto& m = layout->monitors[i];
+      if (bounds)
+        *bounds = m.logical;
+      if (work_area) {
+        const RECT& w = layout->handles[i].work;
+        const double s = SafeScale(m.scale);
+        *work_area = {m.logical.x + (w.left - m.physical.left) / s,
+                      m.logical.y + (w.top - m.physical.top) / s, (w.right - w.left) / s,
+                      (w.bottom - w.top) / s};
+      }
+      return true;
+    }
+  }
+  return false;
+}
+'@.Replace("`r`n", "`n")
+if ($dpiState.text.Contains($dpiNew)) {
+    Write-Host "patch_cnativeapi.ps1: dpi_utils_windows.cpp layout-cache retry already applied"
+} else {
+    $idx = $dpiState.text.IndexOf($dpiOld, [System.StringComparison]::Ordinal)
+    if ($idx -lt 0) {
+        throw "patch_cnativeapi.ps1: anchor 'GetMonitorLogicalRects' not found in $dpiPath"
+    }
+    if ($dpiState.text.IndexOf($dpiOld, $idx + $dpiOld.Length, [System.StringComparison]::Ordinal) -ge 0) {
+        throw "patch_cnativeapi.ps1: anchor 'GetMonitorLogicalRects' matched multiple times in $dpiPath"
+    }
+    $dpiState.text = $dpiState.text.Replace($dpiOld, $dpiNew)
+    Save-Normalized $dpiPath $dpiState
+    Write-Host "patch_cnativeapi.ps1: applied dpi_utils_windows.cpp layout-cache retry"
+}
 Write-Host "patch_cnativeapi.ps1: patched OK"
